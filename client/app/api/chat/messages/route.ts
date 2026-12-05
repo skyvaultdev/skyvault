@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getDB } from "@/lib/database/db";
 import { getSession } from "@/lib/jwt/session";
 import { encryptChatBody, decryptChatRows } from "@/lib/chat/messageCrypto";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // is_ticket = false garante que isso nunca reaproveita (nem cria em cima
 // de) uma conversa de ticket aberta pro mesmo cliente — chat geral e
@@ -50,7 +51,9 @@ export async function POST(req: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
 
-  const body = await req.json();
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const text = String(body?.body ?? "").trim();
   if (!text) return NextResponse.json({ error: "Mensagem vazia." }, { status: 400 });
 

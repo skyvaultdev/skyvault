@@ -36,6 +36,12 @@ const sendOrderDeliveryEmailMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/lib/mail/sendOrderDeliveryEmail", () => ({
   sendOrderDeliveryEmail: (args: unknown) => sendOrderDeliveryEmailMock(args),
 }));
+vi.mock("@/lib/mail/sendOrderConfirmedEmail", () => ({
+  sendOrderConfirmedEmail: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/notifications/notifyAdmin", () => ({
+  notifyAdmin: vi.fn().mockResolvedValue(undefined),
+}));
 
 // Sem isso os testes competiriam pelo mesmo Map em memória do rate limiter
 // de verdade (chave "unknown", já que a Request de teste não tem
@@ -256,6 +262,35 @@ describe("POST /api/webhooks/mercadopago", () => {
     expect(getMercadoPagoPaymentStatusMock).toHaveBeenCalledWith(TXID);
     expect(confirmOrderPaymentMock).toHaveBeenCalledWith(ORDER_ID);
     expect(json.data.received).toBe(true);
+  });
+
+  // Correção 6: o webhook usa readJsonBody com allowEmpty — corpo VAZIO de
+  // verdade (sem nem "{}") é o formato real do MP com o id na query string.
+  it("corpo realmente vazio + id na query string continua confirmando o pagamento", async () => {
+    mockOwnerAndTotalLookup();
+    getMercadoPagoPaymentStatusMock.mockResolvedValue(approvedStatus());
+    confirmOrderPaymentMock.mockResolvedValue({
+      alreadyProcessed: false,
+      order: { id: ORDER_ID, status: "delivered", order_number: "ABC123XY" },
+      customerEmail: "cliente@teste.com",
+      deliveredItems: [],
+      hasPhysical: false,
+      stockShortages: [],
+    });
+
+    const res = await POST(new Request(`https://example.com/api/webhooks/mercadopago?data.id=${TXID}&type=payment`, { method: "POST" }));
+
+    expect(res.status).toBe(200);
+    expect(confirmOrderPaymentMock).toHaveBeenCalledWith(ORDER_ID);
+  });
+
+  it("corpo não-JSON → 400 INVALID_JSON, sem consultar o Mercado Pago nem confirmar nada", async () => {
+    const res = await POST(new Request(`https://example.com/api/webhooks/mercadopago?data.id=${TXID}`, { method: "POST", body: "isso não é json" }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, data: null, error: "INVALID_JSON" });
+    expect(getMercadoPagoPaymentStatusMock).not.toHaveBeenCalled();
+    expect(confirmOrderPaymentMock).not.toHaveBeenCalled();
   });
 
   it("ignora um txid que não corresponde a nenhuma transação nossa", async () => {

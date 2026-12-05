@@ -7,6 +7,8 @@ import { readFile } from "fs/promises";
 import path from "path";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { getMailTransporter } from "@/lib/mail/transporter";
+import { readJsonBody } from "@/lib/api/readJsonBody";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 // Math.random() não é criptograficamente seguro — dava pra ter alguma
 // chance de prever o código. randomInt vem do módulo nativo "crypto"
@@ -22,7 +24,9 @@ function hashCode(code: string) {
 export async function POST(req: Request) {
 
 
-  const body = await req.json();
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const email = String(body?.email ?? "").trim().toLowerCase();
 
   if (!email || !email.includes("@")) {
@@ -143,7 +147,7 @@ export async function POST(req: Request) {
 
 
 
-  await transporter.sendMail({
+  const sent = await transporter.sendMail({
     from: process.env.EMAIL_USER,
 
     to: email,
@@ -570,7 +574,23 @@ export async function POST(req: Request) {
 
 </html>
 `,
-  });
+  }).then(
+    () => true,
+    (error: unknown) => {
+      // Antes isso estourava como erro não tratado (500 + Sentry com o
+      // erro cru do SMTP, que pode trazer o endereço do cliente).
+      console.error("[auth/email] falha ao enviar o código de acesso:", error);
+      reportMailFailure(error, { stage: "sendLoginCodeEmail" });
+      return false;
+    }
+  );
+
+  if (!sent) {
+    return NextResponse.json(
+      { error: "EMAIL_SEND_FAILED" },
+      { status: 502 }
+    );
+  }
 
   await db.query(
     `

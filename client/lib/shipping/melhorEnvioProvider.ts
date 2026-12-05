@@ -3,6 +3,50 @@ import { loadMelhorEnvioCredentials } from "./melhorEnvioCredentials";
 import type { ShippingProvider, QuoteRequest, ShippingQuote } from "./ShippingProvider";
 import { applyShippingMarkup } from "./markup";
 
+// Erros em que a cotação cai na tabela fixa (ver fallbackProvider.ts):
+//   - MelhorEnvioTokenError: token recusado (401/403 — inválido, expirado
+//     ou revogado) ou ilegível (descriptografia falhou);
+//   - MelhorEnvioUnavailableError: Melhor Envio fora do ar (rede, timeout,
+//     5xx, 429, resposta ilegível).
+// Erros de DADO (CEP inválido → outros 4xx, origem não configurada)
+// continuam subindo como erro de frete, sem fallback: a tabela fixa
+// cotaria um CEP que nem existe.
+export class MelhorEnvioTokenError extends Error {
+  constructor(
+    public readonly kind: "rejected" | "unreadable",
+    public readonly httpStatus: number | null = null
+  ) {
+    super(
+      kind === "rejected"
+        ? `Melhor Envio recusou o token (HTTP ${httpStatus}) — inválido, expirado ou revogado.`
+        : "Token do Melhor Envio salvo não pôde ser lido (descriptografia falhou)."
+    );
+    this.name = "MelhorEnvioTokenError";
+  }
+}
+
+export class MelhorEnvioUnavailableError extends Error {
+  constructor(
+    public readonly kind: "timeout" | "network" | "http" | "bad_response",
+    public readonly httpStatus: number | null = null
+  ) {
+    super(
+      kind === "timeout"
+        ? `Melhor Envio não respondeu em ${MELHOR_ENVIO_QUOTE_TIMEOUT_MS / 1000}s.`
+        : kind === "network"
+          ? "Falha de rede ao chamar o Melhor Envio."
+          : kind === "http"
+            ? `Melhor Envio indisponível (HTTP ${httpStatus}).`
+            : "Melhor Envio devolveu uma resposta ilegível."
+    );
+    this.name = "MelhorEnvioUnavailableError";
+  }
+}
+
+// Limite da cotação: o cliente está esperando na página de produto/
+// checkout. Passou disso, cota pela tabela fixa.
+export const MELHOR_ENVIO_QUOTE_TIMEOUT_MS = 8_000;
+
 const SANDBOX_URL = "https://sandbox.melhorenvio.com.br";
 const PRODUCTION_URL = "https://melhorenvio.com.br";
 
@@ -23,7 +67,12 @@ type MelhorEnvioQuote = {
 // etc.) — não é algo que dê pra validar sem credencial.
 export class MelhorEnvioShippingProvider implements ShippingProvider {
   async quote(req: QuoteRequest): Promise<ShippingQuote[]> {
-    const credentials = await loadMelhorEnvioCredentials();
+    let credentials;
+    try {
+      credentials = await loadMelhorEnvioCredentials();
+    } catch {
+      throw new MelhorEnvioTokenError("unreadable");
+    }
     if (!credentials) {
       throw new Error(
         "Melhor Envio não configurado — cadastre o token na aba Transportadoras."
@@ -50,8 +99,11 @@ export class MelhorEnvioShippingProvider implements ShippingProvider {
 
     const baseUrl = credentials.sandbox ? SANDBOX_URL : PRODUCTION_URL;
 
-    const res = await fetch(`${baseUrl}/api/v2/me/shipment/calculate`, {
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}/api/v2/me/shipment/calculate`, {
       method: "POST",
+      signal: AbortSignal.timeout(MELHOR_ENVIO_QUOTE_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${credentials.accessToken}`,
         "Content-Type": "application/json",
@@ -68,13 +120,30 @@ export class MelhorEnvioShippingProvider implements ShippingProvider {
           length,
         },
       }),
-    });
+      });
+    } catch (fetchError) {
+      const name = (fetchError as { name?: string })?.name;
+      throw new MelhorEnvioUnavailableError(name === "TimeoutError" || name === "AbortError" ? "timeout" : "network");
+    }
 
+    if (res.status === 401 || res.status === 403) {
+      throw new MelhorEnvioTokenError("rejected", res.status);
+    }
+    if (res.status >= 500 || res.status === 429) {
+      throw new MelhorEnvioUnavailableError("http", res.status);
+    }
     if (!res.ok) {
+      // Outros 4xx = problema no DADO (ex.: CEP inválido) — sem fallback.
       throw new Error(`Melhor Envio respondeu ${res.status}`);
     }
 
-    const data: MelhorEnvioQuote[] = await res.json();
+    let data: MelhorEnvioQuote[];
+    try {
+      data = await res.json();
+      if (!Array.isArray(data)) throw new Error("not an array");
+    } catch {
+      throw new MelhorEnvioUnavailableError("bad_response");
+    }
     const validQuotes = data.filter((item) => !item.error && item.price);
 
     // Só entram no checkout as transportadoras/serviços que o dono

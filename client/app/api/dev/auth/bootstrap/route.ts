@@ -5,6 +5,7 @@ import { withTransaction } from "@/lib/database/db";
 import { fail } from "@/lib/api/response";
 import { hashPassword } from "@/lib/security/password";
 import { signDevJWT } from "@/lib/devAuth/jwt";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Lançado dentro da transação quando a checagem "já existe algum dev"
 // (com advisory lock) encontra um — precisa de um tipo próprio pra o
@@ -19,7 +20,9 @@ class DevAlreadyBootstrappedError extends Error {}
 // dev já logado, se/quando existir tela de convite).
 export async function POST(req: Request) {
   try {
-    const { email, password } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { email, password } = bodyResult.body;
     if (!email || typeof email !== "string" || !email.includes("@")) {
       return fail("INVALID_EMAIL", 400);
     }

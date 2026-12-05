@@ -23,6 +23,7 @@ export type DashboardTab = "inicio"
   | "geral"
   | "legal"
   | "dataRequests"
+  | "notificacoes"
   | "seguranca";
 
 
@@ -53,6 +54,7 @@ type SidebarProps = {
   permissionsLoading?: boolean;
   chatUnreadCount?: number;
   questionsUnreadCount?: number;
+  adminNotificationsUnreadCount?: number;
 };
 
 type MenuItem = { key: DashboardTab; label: string; permission: Permission; icon: IconName };
@@ -88,6 +90,7 @@ const MENU_GROUPS: MenuGroup[] = [
     title: "Vendas",
     items: [
       { key: "pedidos", label: "Pedidos", permission: "orders.read", icon: "receipt" },
+      { key: "notificacoes", label: "Notificações", permission: "orders.manage", icon: "bell" },
       { key: "transportadoras", label: "Transportadoras", permission: "shipping.manage", icon: "truck" },
       { key: "pagamentos", label: "Pagamentos", permission: "payments.manage", icon: "card" },
       { key: "revendedores", label: "Revendedores", permission: "resellers.manage", icon: "handshake" },
@@ -121,6 +124,7 @@ export default function Sidebar({
   permissionsLoading: permissionsLoadingProp,
   chatUnreadCount = 0,
   questionsUnreadCount = 0,
+  adminNotificationsUnreadCount = 0,
 }: SidebarProps) {
   const isControlled = permissionsProp !== undefined;
 
@@ -162,7 +166,8 @@ export default function Sidebar({
     [permissionSet]
   );
 
-  const badgeFor = (key: DashboardTab) => (key === "chat" ? chatUnreadCount : key === "perguntas" ? questionsUnreadCount : 0);
+  const badgeFor = (key: DashboardTab) =>
+    key === "chat" ? chatUnreadCount : key === "perguntas" ? questionsUnreadCount : key === "notificacoes" ? adminNotificationsUnreadCount : 0;
 
   return (
     <nav className="settingsSidebar" aria-label="Menu de configurações">

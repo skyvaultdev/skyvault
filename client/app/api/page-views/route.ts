@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { getDB } from "@/lib/database/db";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
     try {
         const db = getDB();
-        var { path } = (await req.json().catch(() => ({}))) as { path?: string };
+        const bodyResult = await readJsonBody(req, { allowEmpty: true });
+        if (!bodyResult.ok) return bodyResult.response;
+        var { path } = bodyResult.body as { path?: string };
 
         await db.query(
             "INSERT INTO page_views (path, created_at) VALUES ($1, NOW())",

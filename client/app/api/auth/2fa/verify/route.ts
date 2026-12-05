@@ -7,6 +7,7 @@ import { signJWT } from "@/lib/jwt/init";
 import { setAuthCookie } from "@/lib/jwt/cookie";
 import { verifyTotpStep } from "@/lib/auth/totp";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Chamado pela tela de desafio (app/(private)/dashboard/2fa-challenge) —
 // confirma o código TOTP e, se válido, reassina o auth_token com
@@ -29,7 +30,9 @@ export async function POST(req: Request) {
     );
   }
 
-  const body = await req.json().catch(() => ({}));
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const code = String(body.code ?? "");
 
   const db = getDB();

@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -19,7 +20,9 @@ export async function PATCH(req: Request, { params }: Params) {
   if (denied) return denied;
 
   var { id } = await params;
-  const body = (await req.json()) as {
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body as {
     title?: string;
     subtitle?: string | null;
     imageUrl?: string;

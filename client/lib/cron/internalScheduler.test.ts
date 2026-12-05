@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
+function callsByPath(fetchSpy: ReturnType<typeof vi.fn>): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const [url] of fetchSpy.mock.calls) {
+    const path = new URL(String(url)).pathname;
+    counts[path] = (counts[path] ?? 0) + 1;
+  }
+  return counts;
+}
+
 describe("lib/cron/internalScheduler — item e (disparo sem agendador nativo)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -73,7 +82,51 @@ describe("lib/cron/internalScheduler — item e (disparo sem agendador nativo)",
         headers: { "x-cron-secret": "segredo-cron", "x-internal-orchestrator": "segredo-orchestrator" },
       })
     );
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://127.0.0.1:4000/api/internal/cron/oversell-refunds",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "x-cron-secret": "segredo-cron", "x-internal-orchestrator": "segredo-orchestrator" },
+      })
+    );
+    // 1h: expire-orders 1x, abandoned-cart-email 1x, oversell-refunds 6x (a cada 10 min).
+    expect(callsByPath(fetchSpy)).toEqual({
+      "/api/internal/cron/expire-orders": 1,
+      "/api/internal/cron/abandoned-cart-email": 1,
+      "/api/internal/cron/oversell-refunds": 6,
+    });
+  });
+
+  it("shipping-token-expiry dispara a cada 6h", async () => {
+    vi.stubEnv("INTERNAL_CRON_ENABLED", "true");
+    vi.stubEnv("CRON_SECRET", "segredo-cron");
+    vi.stubEnv("INTERNAL_ORCHESTRATOR_TOKEN", "segredo-orchestrator");
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const { startInternalCronScheduler } = await import("./internalScheduler");
+    startInternalCronScheduler();
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+
+    expect(callsByPath(fetchSpy)["/api/internal/cron/shipping-token-expiry"]).toBe(1);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/internal/cron/shipping-token-expiry"),
+      expect.objectContaining({ headers: { "x-cron-secret": "segredo-cron", "x-internal-orchestrator": "segredo-orchestrator" } })
+    );
+  });
+
+  it("oversell-refunds dispara a cada 10 minutos (não espera 1h)", async () => {
+    vi.stubEnv("INTERNAL_CRON_ENABLED", "true");
+    vi.stubEnv("CRON_SECRET", "segredo-cron");
+    vi.stubEnv("INTERNAL_ORCHESTRATOR_TOKEN", "segredo-orchestrator");
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const { startInternalCronScheduler } = await import("./internalScheduler");
+    startInternalCronScheduler();
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+
+    expect(callsByPath(fetchSpy)).toEqual({ "/api/internal/cron/oversell-refunds": 1 });
   });
 
   it("chamar startInternalCronScheduler() duas vezes não duplica os intervalos (guard 'started')", async () => {
@@ -90,8 +143,13 @@ describe("lib/cron/internalScheduler — item e (disparo sem agendador nativo)",
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
 
-    // 2 rotas, não 4 ou 6 — se tivesse duplicado o setInterval, viria mais.
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    // Mesma contagem de uma chamada só — se tivesse duplicado o
+    // setInterval, viria o dobro/triplo.
+    expect(callsByPath(fetchSpy)).toEqual({
+      "/api/internal/cron/expire-orders": 1,
+      "/api/internal/cron/abandoned-cart-email": 1,
+      "/api/internal/cron/oversell-refunds": 6,
+    });
   });
 
   it("loga erro (não lança) quando a rota responde com status de erro", async () => {

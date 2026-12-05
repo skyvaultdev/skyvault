@@ -5,6 +5,7 @@ import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { ensureQuestionsTable } from "@/lib/questions/ensureQuestionsTable";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string; qid: string }> };
 
@@ -22,7 +23,9 @@ export async function POST(req: Request, { params }: Params) {
 
     if (!(await rateLimit(`question-reply:${userId}`, 10, 10 * 60_000))) return fail("TOO_MANY_REQUESTS", 429);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const text = String(body.body ?? "").trim();
     if (text.length < 2) return fail("MESSAGE_TOO_SHORT", 400);
     if (text.length > 500) return fail("MESSAGE_TOO_LONG", 400);

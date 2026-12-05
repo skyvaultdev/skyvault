@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 async function ensureSchema() {
   const db = getDB();
@@ -31,7 +32,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
 
     const db = await ensureSchema();
-    const { originCep } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { originCep } = bodyResult.body;
     const cepDigits = String(originCep ?? "").replace(/\D/g, "");
     if (cepDigits.length !== 8) return fail("INVALID_CEP", 400);
 

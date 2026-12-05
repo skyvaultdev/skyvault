@@ -164,6 +164,9 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
   const [cancelling, setCancelling] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  // true depois que o Mercado Pago recusa um estorno — mostra o botão
+  // "Já estornado no Mercado Pago: atualizar pedido" (não devolve dinheiro).
+  const [offerProviderRefundedFix, setOfferProviderRefundedFix] = useState(false);
 
   const loadOrders = useCallback(async (page = 1) => {
     setLoading(true);
@@ -221,6 +224,7 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
     setLoadingDetail(true);
     setSelectedOrder(null);
     setFeedback(null);
+    setOfferProviderRefundedFix(false);
     try {
       const res = await fetch(`/api/admin/orders/${id}`, { cache: "no-store" });
       const json = await res.json();
@@ -263,14 +267,13 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
   async function saveShipment() {
     if (!selectedOrder) return;
 
-    // Postar sem código real gera um código INTERNO da loja (não rastreável
-    // na transportadora) — confirma antes, pra ninguém fazer isso sem querer.
+    // "Postado" exige o código de rastreio real (comprado por fora, direto
+    // na transportadora) — sem isso o pedido nunca fica rastreável de
+    // verdade. A API recusa (TRACKING_CODE_REQUIRED) se isto passar batido
+    // por algum outro caminho; checa aqui também pra dar feedback na hora.
     if (shipmentStatus === "posted" && !trackingCode.trim() && !selectedOrder.shipment?.tracking_code) {
-      const proceed = await modal.confirm(
-        "Você não informou o código de rastreio da transportadora. Posso gerar um código interno da loja, mas ele NÃO aparece no site da transportadora e o cliente será avisado disso. Gerar mesmo assim?",
-        { confirmLabel: "Gerar código interno" }
-      );
-      if (!proceed) return;
+      setFeedback({ type: "error", message: "Informe o código de rastreio real da transportadora antes de marcar como \"Postado\"." });
+      return;
     }
 
     setSavingShipment(true);
@@ -290,7 +293,7 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error("save_failed");
+      if (!res.ok) throw new Error(json?.error || "save_failed");
 
       await openOrder(selectedOrder.id);
       await loadOrders(ordersPage);
@@ -302,8 +305,15 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
             ? "Envio atualizado. Email enviado ao cliente."
             : "Envio atualizado.",
       });
-    } catch {
-      setFeedback({ type: "error", message: "Não foi possível salvar o envio. Tente novamente." });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      const message =
+        code === "TRACKING_CODE_REQUIRED"
+          ? "Informe o código de rastreio real da transportadora antes de marcar como \"Postado\"."
+          : code === "INVALID_TRACKING_CODE_FORMAT"
+            ? "Código de rastreio inválido — use só letras e números (6 a 30 caracteres)."
+            : "Não foi possível salvar o envio. Tente novamente.";
+      setFeedback({ type: "error", message });
     } finally {
       setSavingShipment(false);
     }
@@ -343,9 +353,16 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
     (tx) => tx.provider === "mercadopago" && tx.status === "paid"
   );
 
-  async function refundOrder() {
+  async function refundOrder(options?: { providerAlreadyRefunded?: boolean }) {
     if (!selectedOrder) return;
-    if (!hasMercadoPagoPayment) {
+    const providerAlreadyRefunded = options?.providerAlreadyRefunded === true;
+    if (providerAlreadyRefunded) {
+      const confirmed = await modal.confirm(
+        "Confirme no painel do Mercado Pago que este pagamento já foi estornado. Isso só atualiza o pedido aqui (status, estoque e envio) — NÃO devolve dinheiro de novo. Continuar?",
+        { danger: true }
+      );
+      if (!confirmed) return;
+    } else if (!hasMercadoPagoPayment) {
       const confirmed = await modal.confirm(
         "Esse pedido não tem um pagamento aprovado pelo Mercado Pago — o reembolso será só manual (marca o pedido como reembolsado, mas não devolve dinheiro de verdade). Confirma?",
         { danger: true }
@@ -363,31 +380,43 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
           status: "refunded",
           notifyEmail,
           reason: cancelReason.trim() || undefined,
-          manualRefund: !hasMercadoPagoPayment,
+          manualRefund: providerAlreadyRefunded || !hasMercadoPagoPayment,
+          providerAlreadyRefunded: providerAlreadyRefunded || undefined,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setFeedback({
-          type: "error",
-          message:
-            typeof json?.error === "string" && json.error.startsWith("REFUND_FAILED:")
-              ? `O Mercado Pago recusou o reembolso: ${json.error.slice("REFUND_FAILED:".length)}`
-              : "Não foi possível reembolsar o pedido.",
-        });
+        const alreadyRefundedHint =
+          "Se o pagamento já tiver sido estornado, confira no painel do Mercado Pago e, se confirmado, use \"Já estornado no Mercado Pago: atualizar pedido\" (não devolve dinheiro de novo).";
+        let message = "Não foi possível reembolsar o pedido.";
+        if (json?.error === "REFUND_ALREADY_REFUNDED_AT_PROVIDER") {
+          message =
+            "O Mercado Pago informa que este pagamento já foi estornado. Confira no painel do Mercado Pago e, se confirmado, use \"Já estornado no Mercado Pago: atualizar pedido\" para atualizar o pedido (não devolve dinheiro de novo).";
+          setOfferProviderRefundedFix(true);
+        } else if (typeof json?.error === "string" && json.error.startsWith("REFUND_FAILED:")) {
+          message = `O Mercado Pago recusou o reembolso: ${json.error.slice("REFUND_FAILED:".length)}. ${alreadyRefundedHint}`;
+          setOfferProviderRefundedFix(true);
+        }
+        setFeedback({ type: "error", message });
         return;
       }
 
       await openOrder(selectedOrder.id);
       await loadOrders(ordersPage);
-      setFeedback({
-        type: "success",
-        message: json?.data?.refundedViaMercadoPago
-          ? "Reembolso confirmado no Mercado Pago."
-          : json?.data?.emailSent
-            ? "Pedido marcado como reembolsado. Email enviado ao cliente."
-            : "Pedido marcado como reembolsado.",
-      });
+      const baseMessage = json?.data?.confirmedAtProvider
+        ? "Pedido atualizado como reembolsado (estorno já feito no Mercado Pago)."
+        : json?.data?.refundedViaMercadoPago
+        ? "Reembolso confirmado no Mercado Pago."
+        : json?.data?.emailSent
+          ? "Pedido marcado como reembolsado. Email enviado ao cliente."
+          : "Pedido marcado como reembolsado.";
+      const restockedItems = Number(json?.data?.restockedItems ?? 0);
+      const stockMessage = json?.data?.alreadyShipped
+        ? " O pedido já tinha sido enviado, então o estoque não foi devolvido."
+        : restockedItems > 0
+          ? ` ${restockedItems} ${restockedItems === 1 ? "unidade voltou" : "unidades voltaram"} ao estoque.`
+          : "";
+      setFeedback({ type: "success", message: baseMessage + stockMessage });
     } catch {
       setFeedback({ type: "error", message: "Não foi possível reembolsar o pedido." });
     } finally {
@@ -430,7 +459,10 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
     }
   }
 
-  const canCancelOrder = selectedOrder && selectedOrder.status !== "cancelled" && selectedOrder.status !== "delivered";
+  // Reembolsado também não: o reembolso já devolveu o estoque e cancelou o
+  // envio em preparação (a API responde ALREADY_REFUNDED).
+  const canCancelOrder =
+    selectedOrder && selectedOrder.status !== "cancelled" && selectedOrder.status !== "delivered" && selectedOrder.status !== "refunded";
 
   return (
     <section className="settingsPanel">
@@ -771,7 +803,7 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
                             </optgroup>
                           </select>
                           <input
-                            placeholder={shipmentStatus === "posted" && !trackingCode ? "Gerado automaticamente ao salvar" : "Código de rastreio"}
+                            placeholder={shipmentStatus === "posted" ? "Código de rastreio real (obrigatório)" : "Código de rastreio"}
                             value={trackingCode}
                             onChange={(e) => setTrackingCode(e.target.value)}
                             className="settingsInput"
@@ -799,9 +831,9 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
                           className="settingsInput"
                         />
                         <p className="helperText">
-                          Ao marcar &ldquo;Postado&rdquo; sem digitar um código, um código de rastreio é gerado automaticamente.
-                          Cada mudança de status vira uma etapa nova na timeline que o cliente vê — só grava se algo
-                          realmente mudou.
+                          Marcar como &ldquo;Postado&rdquo; exige o código de rastreio real da transportadora (comprado por
+                          fora, direto no site dela). Cada mudança de status vira uma etapa nova na timeline que o
+                          cliente vê — só grava se algo realmente mudou.
                         </p>
                         <button className="btn" onClick={saveShipment} disabled={savingShipment || !shipmentHasChanges}>
                           {savingShipment ? "Salvando..." : "Salvar envio"}
@@ -833,8 +865,18 @@ export default function OrdersPanel({ canManage }: { canManage: boolean }) {
                         </button>
                       )}
                       {(selectedOrder.status === "paid" || selectedOrder.status === "delivered") && (
-                        <button className="btnSecondary" onClick={refundOrder} disabled={savingStatus}>
+                        <button className="btnSecondary" onClick={() => refundOrder()} disabled={savingStatus}>
                           {hasMercadoPagoPayment ? "Reembolsar via Mercado Pago" : "Marcar como reembolsado (manual)"}
+                        </button>
+                      )}
+                      {offerProviderRefundedFix && hasMercadoPagoPayment &&
+                        (selectedOrder.status === "paid" || selectedOrder.status === "delivered") && (
+                        <button
+                          className="btnSecondary"
+                          onClick={() => refundOrder({ providerAlreadyRefunded: true })}
+                          disabled={savingStatus}
+                        >
+                          Já estornado no Mercado Pago: atualizar pedido
                         </button>
                       )}
                     </div>

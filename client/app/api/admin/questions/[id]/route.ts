@@ -5,6 +5,7 @@ import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { createNotification } from "@/lib/notifications/createNotification";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -19,7 +20,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const questionId = Number(id);
     if (!Number.isSafeInteger(questionId) || questionId <= 0) return fail("INVALID_ID", 400);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const db = getDB();
     const existing = await db.query(
       `SELECT q.id, q.user_id, q.question, p.name AS product_name, p.slug

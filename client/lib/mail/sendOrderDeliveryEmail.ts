@@ -2,6 +2,7 @@ import { getDB } from "@/lib/database/db";
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { signDownloadToken } from "@/lib/mail/downloadToken";
 import { config } from "@/config/configuration";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 export type DeliveredDigitalItem = {
   productName: string;
@@ -151,5 +152,10 @@ export async function sendOrderDeliveryEmail(params: {
   </table>
 </body>
 </html>`,
+  }).catch((error: unknown) => {
+    // Sem o conteúdo (chaves/links entregues) nem o endereço — ver
+    // reportMailFailure. Relança: quem chamou continua decidindo o que fazer.
+    reportMailFailure(error, { stage: "sendOrderDeliveryEmail", orderId: params.orderId });
+    throw error;
   });
 }

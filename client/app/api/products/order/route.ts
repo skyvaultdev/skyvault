@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type ProductOrderPayload = {
   id: number;
@@ -17,7 +18,9 @@ export async function PATCH(req: Request) {
     if (denied) return denied;
 
     db = getDB();
-    var body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var body = bodyResult.body;
     var payload: ProductOrderPayload[] = [];
     if (!Array.isArray(body)) {
       return fail("INVALID_PAYLOAD - Expected array", 400);

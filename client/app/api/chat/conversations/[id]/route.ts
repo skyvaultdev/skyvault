@@ -5,6 +5,8 @@ import { getDB } from "@/lib/database/db";
 import { getSession } from "@/lib/jwt/session";
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph } from "@/lib/mail/emailTemplate";
+import { readJsonBody } from "@/lib/api/readJsonBody";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -36,6 +38,7 @@ async function sendTicketClosedEmail(customerEmail: string, orderId: number | nu
     });
   } catch (error) {
     console.error("Erro ao enviar email de ticket encerrado:", error);
+    reportMailFailure(error, { stage: "sendTicketClosedEmail", orderId: orderId ?? null });
   }
 }
 
@@ -55,7 +58,9 @@ export async function PATCH(req: Request, { params }: Params) {
   const conversationId = Number(id);
   if (!conversationId) return NextResponse.json({ error: "ID inválido." }, { status: 400 });
 
-  const body = await req.json().catch(() => ({}));
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const status = body?.status === "closed" ? "closed" : body?.status === "open" ? "open" : null;
   if (!status) return NextResponse.json({ error: "STATUS_INVALIDO" }, { status: 400 });
 

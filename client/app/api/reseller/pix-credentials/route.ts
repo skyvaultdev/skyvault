@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireReseller } from "@/lib/auth/reseller";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 const PIX_KEY_TYPES = ["cpf", "cnpj", "email", "phone", "random"];
 
@@ -27,7 +28,9 @@ export async function PUT(req: Request) {
     const { reseller, denied } = await requireReseller();
     if (denied) return denied;
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const pixKey = String(body.pixKey ?? "").trim().slice(0, 200);
     const pixKeyType = String(body.pixKeyType ?? "").trim();
     const pixHolderName = String(body.pixHolderName ?? "").trim().slice(0, 150);

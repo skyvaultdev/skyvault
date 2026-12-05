@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { createNotification } from "@/lib/notifications/createNotification";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
 import { ensureQuestionsTable } from "@/lib/questions/ensureQuestionsTable";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -19,7 +20,9 @@ export async function POST(req: Request, { params }: Params) {
     const questionId = Number((await params).id);
     if (!Number.isSafeInteger(questionId) || questionId <= 0) return fail("INVALID_ID", 400);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const text = String(body.body ?? "").trim();
     if (text.length < 2) return fail("MESSAGE_TOO_SHORT", 400);
     if (text.length > 1000) return fail("MESSAGE_TOO_LONG", 400);

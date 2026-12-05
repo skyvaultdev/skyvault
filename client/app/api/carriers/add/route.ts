@@ -3,13 +3,16 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
   try {
     const { denied } = await requirePermission("shipping.manage");
     if (denied) return denied;
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const name = String(body.name ?? "").trim();
     const serviceCode = String(body.serviceCode ?? "").trim() || null;
     const active = body.active !== false;

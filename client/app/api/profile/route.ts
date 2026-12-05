@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function GET() {
   try {
@@ -24,7 +25,9 @@ export async function PUT(req: Request) {
     const { email, denied } = await requireCustomer();
     if (denied) return denied;
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const fullName = String(body.fullName ?? "").trim() || null;
     const phone = String(body.phone ?? "").trim() || null;
     const cep = String(body.cep ?? "").replace(/\D/g, "") || null;

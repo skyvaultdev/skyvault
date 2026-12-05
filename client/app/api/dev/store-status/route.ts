@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireDev } from "@/lib/devAuth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 async function ensureSchema() {
   const db = getDB();
@@ -37,7 +38,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
 
     const db = await ensureSchema();
-    const { suspended, reason } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { suspended, reason } = bodyResult.body;
 
     const current = await db.query(`SELECT id FROM store_settings ORDER BY id DESC LIMIT 1`);
     if (current.rows.length === 0) return fail("STORE_SETTINGS_NOT_FOUND", 404);

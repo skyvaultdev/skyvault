@@ -1,23 +1,25 @@
 "use server";
 
-import crypto from "crypto";
-import type { PoolClient } from "pg";
 import { getDB, withTransaction } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph, emailItemsList, trackingCodeBox } from "@/lib/mail/emailTemplate";
-import { ensureStockMovementsTable, logStockMovement } from "@/lib/stock/stockMovements";
+import { ensureStockMovementsTable } from "@/lib/stock/stockMovements";
+import { restockOrderPhysicalItems, isShipmentShipped } from "@/lib/stock/restockOrder";
 import { resolveDeliveredContent } from "@/lib/orders/resolveDeliveredContent";
 import { ensureOrderAttentionColumn } from "@/lib/orders/deliverySnapshot";
 import { cancelResellerCommissionsForOrder } from "@/lib/resellers/creditCommissions";
 import { createNotification } from "@/lib/notifications/createNotification";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { refundMercadoPagoPayment } from "@/lib/payments/mercadoPagoProvider";
+import { orderRefundIdempotencyKey } from "@/lib/payments/refundIdempotency";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { ensureTeamTables, logTeamAction } from "@/lib/team/team";
+import { readJsonBody } from "@/lib/api/readJsonBody";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -105,37 +107,12 @@ export async function GET(_req: Request, { params }: Params) {
 
 // Sem integração real de postagem (não compramos etiqueta pela API do
 // Melhor Envio, só cotamos) — não existe um código de rastreio de verdade
-// pra puxar automaticamente. Isso aqui gera um código no MESMO formato dos
-// Correios (2 letras + 9 dígitos + BR) só pra a experiência do
-// cliente/staff não ficar sem nada assim que o staff marca "Postado" — não
-// é rastreável numa transportadora de verdade.
-function generateTrackingCode(orderId: number): string {
-  const digits = String(orderId).padStart(6, "0").slice(-6) + crypto.randomInt(100, 999);
-  return `SV${digits}BR`;
-}
-
-async function restockPhysicalItems(db: PoolClient, orderId: number, staffEmail: string | null) {
-  const items = await db.query(
-    `SELECT product_id, variation_id, product_name, variation_name, quantity
-     FROM order_items WHERE order_id = $1 AND product_type = 'physical'`,
-    [orderId]
-  );
-  for (const item of items.rows) {
-    const targetId = item.variation_id ?? item.product_id;
-    if (!targetId) continue;
-    const table = item.variation_id ? "product_variations" : "products";
-    const updateRes = await db.query(
-      `UPDATE ${table} SET stock_count = stock_count + $1 WHERE id = $2 AND is_unlimited = false RETURNING id`,
-      [item.quantity, targetId]
-    );
-    if (updateRes.rows.length === 0) continue; // is_unlimited=true: nada a estornar
-    await logStockMovement(db, {
-      productId: item.product_id, variationId: item.variation_id,
-      productName: item.product_name, variationName: item.variation_name,
-      change: item.quantity, reason: "cancel_restock", orderId, staffEmail,
-    });
-  }
-}
+// pra puxar automaticamente. Já existiu um gerador de código falso aqui
+// (mesmo formato dos Correios, mas inventado) — removido: mostrava uma
+// aparência de rastreável pro cliente sem ser. "Postado" agora exige o
+// código real que o staff comprou por fora, direto no site da
+// transportadora.
+const TRACKING_CODE_PATTERN = /^[A-Za-z0-9]{6,30}$/;
 
 function money(value: number | string) {
   return `R$ ${Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -313,6 +290,7 @@ async function sendOrderStatusEmail(order: OrderEmailContext, event: Notificatio
     return true;
   } catch (error) {
     console.error(`Erro ao enviar email de status (${event}) para pedido ${order.order_number || `#${order.id}`}:`, error);
+    reportMailFailure(error, { stage: "sendOrderStatusEmail", orderId: order.id, event });
     return false;
   }
 }
@@ -347,7 +325,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const orderId = Number(id);
     if (!orderId) return fail("INVALID_ORDER_ID", 400);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const db = getDB();
     await ensureStockMovementsTable();
     await ensureNotificationsTable();
@@ -380,7 +360,7 @@ export async function PATCH(req: Request, { params }: Params) {
 
       // Cancelar um envio que já saiu restocaria item que não está na
       // prateleira — só "devolvido" (mercadoria voltou) restoca.
-      const curShip = await db.query(`SELECT status FROM shipments WHERE order_id = $1`, [orderId]);
+      const curShip = await db.query(`SELECT status, tracking_code FROM shipments WHERE order_id = $1`, [orderId]);
       if (newStatus === "cancelled" && ["posted", "in_transit", "delivered"].includes(curShip.rows[0]?.status)) {
         return fail("SHIPMENT_ALREADY_SENT", 409);
       }
@@ -388,7 +368,18 @@ export async function PATCH(req: Request, { params }: Params) {
       const eventCity = body.eventCity ? String(body.eventCity).trim() || null : null;
       const eventState = body.eventState ? String(body.eventState).trim().toUpperCase().slice(0, 2) || null : null;
       const eventDescription = body.eventDescription ? String(body.eventDescription).trim() || null : null;
-      let trackingCode = body.trackingCode ? String(body.trackingCode).trim() || null : null;
+      const trackingCode = body.trackingCode ? String(body.trackingCode).trim() || null : null;
+
+      if (trackingCode && !TRACKING_CODE_PATTERN.test(trackingCode)) {
+        return fail("INVALID_TRACKING_CODE_FORMAT", 400);
+      }
+
+      // "Postado" precisa de um código real — sem isso, o pedido não
+      // vira rastreável e o cliente não teria como acompanhar de verdade
+      // (ver comentário acima de TRACKING_CODE_PATTERN).
+      if (newStatus === "posted" && !trackingCode && !curShip.rows[0]?.tracking_code) {
+        return fail("TRACKING_CODE_REQUIRED", 400);
+      }
 
       await db.query(`ALTER TABLE shipments ADD COLUMN IF NOT EXISTS tracking_generated BOOLEAN NOT NULL DEFAULT FALSE`);
       // true = código criado pela loja (não vem de transportadora) — o
@@ -405,12 +396,6 @@ export async function PATCH(req: Request, { params }: Params) {
             [orderId]
           );
           shipment = inserted.rows[0];
-        }
-
-        // Fornece o código de rastreio sozinho ao postar, se ninguém digitou um.
-        if (newStatus === "posted" && !trackingCode && !shipment.tracking_code) {
-          trackingCode = generateTrackingCode(orderId);
-          trackingGenerated = true;
         }
 
         const statusChanged = newStatus !== shipment.status;
@@ -445,10 +430,16 @@ export async function PATCH(req: Request, { params }: Params) {
           await client.query(`UPDATE orders SET status = 'delivered' WHERE id = $1`, [orderId]);
           orderStatusSynced = "delivered";
         } else if (statusChanged && (newStatus === "cancelled" || newStatus === "returned")) {
-          await restockPhysicalItems(client, orderId, staffEmail);
+          await restockOrderPhysicalItems(client, orderId, { reason: "cancel_restock", staffEmail });
           await cancelResellerCommissionsForOrder(client, orderId);
-          await client.query(`UPDATE orders SET status = 'cancelled' WHERE id = $1`, [orderId]);
-          orderStatusSynced = "cancelled";
+          // Pedido já reembolsado continua "refunded": o envio voltou (ou
+          // foi cancelado) e o estoque volta acima, mas o dinheiro já foi
+          // devolvido — trocar pra "cancelled" apagaria essa informação.
+          const orderStatusRes = await client.query(`SELECT status FROM orders WHERE id = $1 FOR UPDATE`, [orderId]);
+          if (orderStatusRes.rows[0]?.status !== "refunded") {
+            await client.query(`UPDATE orders SET status = 'cancelled' WHERE id = $1`, [orderId]);
+            orderStatusSynced = "cancelled";
+          }
         }
 
         return {
@@ -496,6 +487,11 @@ export async function PATCH(req: Request, { params }: Params) {
       if (orderRes.rows.length === 0) return fail("ORDER_NOT_FOUND", 404);
       const current = orderRes.rows[0];
       if (current.status === "cancelled") return ok({ updated: false, reason: "ALREADY_CANCELLED" });
+      // Reembolso já encerrou o pedido (estoque devolvido, envio em
+      // preparação cancelado) — cancelar por cima só apagaria o status
+      // "refunded". Se a mercadoria voltar de um envio já postado, o
+      // caminho é marcar o envio como "devolvido".
+      if (current.status === "refunded") return ok({ updated: false, reason: "ALREADY_REFUNDED" });
 
       // Pacote já postado/em trânsito/entregue NÃO pode ser "cancelado" —
       // cancelar devolve o item físico ao estoque, mas o produto já saiu
@@ -509,7 +505,7 @@ export async function PATCH(req: Request, { params }: Params) {
       await withTransaction(async (client) => {
         // pending_payment nunca debitou estoque nem foi cobrado — só fecha.
         if (current.status !== "pending_payment") {
-          await restockPhysicalItems(client, orderId, staffEmail);
+          await restockOrderPhysicalItems(client, orderId, { reason: "cancel_restock", staffEmail });
           await cancelResellerCommissionsForOrder(client, orderId);
         }
         await client.query(`UPDATE orders SET status = 'cancelled' WHERE id = $1`, [orderId]);
@@ -574,14 +570,13 @@ export async function PATCH(req: Request, { params }: Params) {
           return fail("MANUAL_CONFIRM_FAILED", 500);
         }
 
-        const emailSent = !!(result.customerEmail && result.deliveredItems.length > 0);
-        if (emailSent) {
-          // Disparado sem await, mesmo padrão dos outros pontos que chamam
-          // confirmOrderPayment (webhook, pay, check-payment, mock-confirm).
-          sendOrderDeliveryEmail({
-            to: result.customerEmail!, orderId, orderNumber: result.order?.order_number, items: result.deliveredItems,
-          }).catch((mailError) => console.error(`Falha ao enviar e-mail de entrega (pedido #${orderId}):`, mailError));
-        }
+        const emailSent = !result.alreadyProcessed && !!result.customerEmail;
+        // Sempre chamado (ele mesmo ignora reprocessamento e cliente sem
+        // email) — antes só rodava se havia email do cliente, o que pularia
+        // o reembolso de overselling e o aviso ao admin. Disparado sem
+        // await, mesmo padrão dos outros pontos que chamam
+        // confirmOrderPayment (webhook, pay, check-payment, mock-confirm).
+        sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[admin.manual_confirm] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
 
         await logTeamAction(db, staffEmail ?? "desconhecido", "order.manual_confirm_payment", `pedido #${orderId}`, { reason });
 
@@ -603,25 +598,87 @@ export async function PATCH(req: Request, { params }: Params) {
         );
         const mpTx = mpTxRes.rows[0];
 
-        if (mpTx) {
-          const refundResult = await refundMercadoPagoPayment(mpTx.provider_txid);
+        // Chave de idempotência FIXA por pedido (a mesma do reembolso
+        // automático de overselling): se o estorno der certo e a gravação
+        // no banco abaixo falhar, nada foi gravado (é tudo uma transação
+        // só) — a transação continua "paid", e um novo clique em
+        // "reembolsar" manda a mesma chave, recebe de volta o MESMO
+        // estorno e conclui a gravação. Sem isso, a nova tentativa criava
+        // um estorno novo, o Mercado Pago recusava (já estornado) e o
+        // pedido ficava travado em "pago".
+        //
+        // providerAlreadyRefunded: o staff conferiu no painel do Mercado
+        // Pago que o pagamento JÁ foi estornado (o MP recusou um novo
+        // estorno por isso) e quer só atualizar o pedido aqui — não chama o
+        // MP de novo, não devolve dinheiro de novo. Exige manualRefund
+        // também, pra não acontecer por engano.
+        const confirmedAtProvider = !!mpTx && body.providerAlreadyRefunded === true && body.manualRefund === true;
+        if (mpTx && !confirmedAtProvider) {
+          const refundResult = await refundMercadoPagoPayment(mpTx.provider_txid, {
+            idempotencyKey: orderRefundIdempotencyKey(orderId),
+          });
           if (!refundResult.ok) {
+            if (refundResult.alreadyRefunded) {
+              return fail("REFUND_ALREADY_REFUNDED_AT_PROVIDER", 409);
+            }
             return fail(`REFUND_FAILED:${refundResult.message}`, 502);
           }
-          await db.query(
-            `UPDATE payment_transactions SET status = 'refunded', updated_at = NOW() WHERE order_id = $1 AND provider_txid = $2`,
-            [orderId, mpTx.provider_txid]
-          );
-        } else if (body.manualRefund !== true) {
+        } else if (!mpTx && body.manualRefund !== true) {
           return fail("MANUAL_REFUND_CONFIRMATION_REQUIRED", 400);
         }
 
-        await db.query(`UPDATE orders SET status = 'refunded' WHERE id = $1`, [orderId]);
-        await cancelResellerCommissionsForOrder(db, orderId);
+        // Correção 4: reembolso de pedido AINDA NÃO ENVIADO devolve o
+        // estoque físico (uma vez só, na variação certa — ver
+        // restockOrderPhysicalItems). Enviado (postado/em trânsito/
+        // entregue) não devolve: a mercadoria saiu; se voltar, o
+        // "devolvido" do envio é que devolve. Envio ainda em preparação é
+        // cancelado junto, pra ninguém despachar um pedido reembolsado.
+        const refundOutcome = await withTransaction(async (client) => {
+          // Revalida com o pedido travado: dois cliques simultâneos passam
+          // pela checagem lá de cima, chegam aqui com o MESMO estorno
+          // (mesma chave) e só o primeiro grava.
+          const lockedRes = await client.query(`SELECT status FROM orders WHERE id = $1 FOR UPDATE`, [orderId]);
+          if (lockedRes.rows[0]?.status === "refunded") {
+            return { alreadyRefunded: true as const };
+          }
+          if (mpTx) {
+            await client.query(
+              `UPDATE payment_transactions SET status = 'refunded', updated_at = NOW() WHERE order_id = $1 AND provider_txid = $2`,
+              [orderId, mpTx.provider_txid]
+            );
+          }
+          await client.query(`UPDATE orders SET status = 'refunded' WHERE id = $1`, [orderId]);
+          await cancelResellerCommissionsForOrder(client, orderId);
+
+          const shipRes = await client.query(`SELECT id, status FROM shipments WHERE order_id = $1 FOR UPDATE`, [orderId]);
+          const shipment = shipRes.rows[0];
+          if (isShipmentShipped(shipment?.status)) {
+            return { alreadyRefunded: false as const, restocked: [] as Awaited<ReturnType<typeof restockOrderPhysicalItems>>, shipped: true };
+          }
+
+          const restocked = await restockOrderPhysicalItems(client, orderId, {
+            reason: "refund_restock",
+            staffEmail,
+            note: reason ? `Reembolso: ${reason}` : null,
+          });
+          if (shipment && shipment.status === "preparing") {
+            await client.query(`UPDATE shipments SET status = 'cancelled' WHERE id = $1`, [shipment.id]);
+            await client.query(
+              `INSERT INTO shipment_events (shipment_id, status, description) VALUES ($1, 'cancelled', 'Pedido reembolsado antes do envio')`,
+              [shipment.id]
+            );
+          }
+          return { alreadyRefunded: false as const, restocked, shipped: false };
+        });
+
+        if (refundOutcome.alreadyRefunded) {
+          return ok({ updated: false, reason: "ALREADY_REFUNDED", refundedViaMercadoPago: !!mpTx });
+        }
+
         await logTeamAction(
           db,
           staffEmail ?? "desconhecido",
-          mpTx ? "order.refund_mercadopago" : "order.refund_manual",
+          confirmedAtProvider ? "order.refund_confirmed_at_mercadopago" : mpTx ? "order.refund_mercadopago" : "order.refund_manual",
           `pedido #${orderId}`,
           { reason, total: current.total }
         );
@@ -633,7 +690,14 @@ export async function PATCH(req: Request, { params }: Params) {
           ).catch((err) => console.error(`Erro ao enviar email de reembolso para pedido #${orderId}:`, err));
         }
 
-        return ok({ updated: true, emailSent: notifyEmail, refundedViaMercadoPago: !!mpTx });
+        return ok({
+          updated: true,
+          emailSent: notifyEmail,
+          refundedViaMercadoPago: !!mpTx && !confirmedAtProvider,
+          confirmedAtProvider,
+          restockedItems: refundOutcome.restocked.reduce((sum, line) => sum + line.quantity, 0),
+          alreadyShipped: refundOutcome.shipped,
+        });
       }
 
       // Defesa contra regressão: "paid" só é um destino válido vindo de

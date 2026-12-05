@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { verifyJWTForStore } from "@/lib/jwt/storeAware";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
   try {
@@ -12,7 +13,9 @@ export async function POST(req: Request) {
     const payload = await verifyJWTForStore(token);
     if (!payload?.email) return fail("UNAUTHORIZED", 401);
 
-    var { productId, variationId, orderId } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var { productId, variationId, orderId } = bodyResult.body;
     const db = await getDB();
 
     var isVariation = !!variationId;

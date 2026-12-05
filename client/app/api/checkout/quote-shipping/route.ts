@@ -5,6 +5,7 @@ import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
 import { getShippingProvider, type PackageInfo } from "@/lib/shipping";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
   try {
@@ -12,7 +13,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
     if (!(await rateLimit(`checkout-quote:${userId}`, 30, 5 * 60_000))) return fail("TOO_MANY_REQUESTS", 429);
 
-    const { cep } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { cep } = bodyResult.body;
     const cepDigits = String(cep ?? "").replace(/\D/g, "");
     if (cepDigits.length !== 8) return fail("INVALID_CEP", 400);
 

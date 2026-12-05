@@ -7,11 +7,12 @@ import { getDB } from "@/lib/database/db";
 import { loadMercadoPagoCredentials, isMercadoPagoConfigured } from "@/lib/payments/mercadoPagoCredentials";
 import { getMercadoPagoPaymentStatus } from "@/lib/payments/mercadoPagoProvider";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { captureException } from "@/lib/observability/sentry";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { ensureOrderAttentionColumn } from "@/lib/orders/deliverySnapshot";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Formato de assinatura documentado pelo Mercado Pago: header `x-signature`
 // no formato "ts=<epoch>,v1=<hash>", hash = HMAC-SHA256 de
@@ -104,7 +105,9 @@ export async function POST(req: Request) {
     // corpo perdia as notificações em query string silenciosamente — elas
     // caíam como "ausente" e nunca confirmavam o pagamento sozinhas
     // (o polling ativo do cliente que salvava).
-    const body = await req.json().catch(() => ({}));
+    const bodyResult = await readJsonBody(req, { allowEmpty: true });
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const url = new URL(req.url);
     const dataId = String(
       body?.data?.id ?? url.searchParams.get("data.id") ?? url.searchParams.get("id") ?? ""
@@ -199,13 +202,9 @@ export async function POST(req: Request) {
       console.error(`[webhook mercadopago] pedido #${orderId}: ATENÇÃO — pagamento confirmado com estoque insuficiente:`, result.stockShortages);
     }
 
-    if (!result.alreadyProcessed && result.deliveredItems.length > 0 && result.customerEmail) {
-      // Disparado sem await — SMTP lento não pode travar a resposta do
-      // webhook (o Mercado Pago reenvia se demorar demais pra responder).
-      sendOrderDeliveryEmail({ to: result.customerEmail, orderId, orderNumber: result.order?.order_number, items: result.deliveredItems }).catch(
-        (mailError) => console.error(`[webhook mercadopago] pedido #${orderId}: falha ao enviar e-mail de entrega —`, mailError)
-      );
-    }
+    // Disparado sem await — SMTP lento não pode travar a resposta do
+    // webhook (o Mercado Pago reenvia se demorar demais pra responder).
+    sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[webhook mercadopago] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
 
     return ok({ received: true });
   } catch (error) {

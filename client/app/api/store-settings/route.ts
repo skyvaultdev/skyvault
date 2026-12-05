@@ -8,6 +8,7 @@ import crypto from "crypto";
 import { requirePermission } from "@/lib/auth/guard";
 
 import { sniffFile } from "@/lib/files/sniffFile";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
@@ -160,7 +161,9 @@ export async function POST(req: Request) {
       }
 
     } else {
-      var body = await req.json();
+      const bodyResult = await readJsonBody(req);
+      if (!bodyResult.ok) return bodyResult.response;
+      var body = bodyResult.body;
 
       primaryColor = body.primaryColor?.trim();
       secondaryColor = body.secondaryColor?.trim();

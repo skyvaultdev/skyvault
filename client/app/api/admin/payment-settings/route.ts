@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // O form manda número no formato BR (vírgula decimal, ex: "12,50") —
 // Number() nativo não entende vírgula e viraria NaN silenciosamente.
@@ -52,7 +53,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
 
     const db = await ensureSchema();
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
 
     const current = await db.query(`SELECT id FROM store_settings ORDER BY id DESC LIMIT 1`);
     if (current.rows.length === 0) return fail("STORE_SETTINGS_NOT_FOUND", 404);

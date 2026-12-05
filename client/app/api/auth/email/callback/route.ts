@@ -11,6 +11,7 @@ import { setAuthCookie } from "@/lib/jwt/cookie";
 import { ROLES } from "@/lib/jwt/permissions"
 import { rateLimit } from "@/lib/security/rateLimit";
 import { sendWelcomeEmail } from "@/lib/mail/sendWelcomeEmail";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 type Role = keyof typeof ROLES
 
 function hashCode(code: string) {
@@ -18,7 +19,9 @@ function hashCode(code: string) {
 }
 
 export async function POST(req: Request) {
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const email = String(body?.email ?? "").trim().toLowerCase();
     const code = body?.code;
 

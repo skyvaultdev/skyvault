@@ -13,6 +13,7 @@ import { ensureResellerTables } from "@/lib/resellers/ensureResellerTables";
 import { REFERRAL_COOKIE_NAME } from "@/lib/resellers/referralCookie";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { captureException } from "@/lib/observability/sentry";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type ShippingChoice = {
   recipientName: string;
@@ -107,7 +108,9 @@ export async function POST(req: Request) {
     // Lido uma vez só, funciona pra pedido físico (endereço) e digital
     // (só cupom) — antes só era lido dentro do bloco de físico, então
     // cupom nunca chegava a ser considerado num carrinho 100% digital.
-    const body = await req.json().catch(() => ({}));
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
 
     // Checkbox obrigatório no checkout ("Li e aceito os Termos de Uso e a
     // Política de Privacidade da loja") — sem isso marcado, a API nem

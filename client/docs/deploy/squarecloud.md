@@ -195,15 +195,41 @@ Node, mas não testado aqui de ponta a ponta).
 
 ## Crons
 
-Duas opções pra disparar `/api/internal/cron/{expire-orders,abandoned-cart-email}`
-sem agendador nativo na plataforma:
+Quatro rotinas, todas `POST` com os headers `x-cron-secret` e
+`x-internal-orchestrator`:
+
+| Rota | Frequência | O que faz |
+|---|---|---|
+| `/api/internal/cron/expire-orders` | a cada 1h | expira pedidos `pending_payment` velhos |
+| `/api/internal/cron/abandoned-cart-email` | a cada 1h | email de carrinho abandonado |
+| `/api/internal/cron/oversell-refunds` | **a cada 10 min** | retoma o reembolso automático de overselling que ficou preso |
+| `/api/internal/cron/shipping-token-expiry` | a cada 6h | email ao `contact_email` quando o token do Melhor Envio estiver a 15 e a 3 dias de expirar (uma vez cada) |
+
+**Por que `oversell-refunds` existe e por que a cada 10 min.** Quando um
+pedido é pago mas falta estoque, ele fica com
+`oversell_refund_status = 'pending'` até o reembolso automático terminar.
+Se o processo cair nesse meio-tempo (restart no deploy, banco fora), o
+pedido ficaria preso para sempre, porque uma nova confirmação de pagamento
+cai em "já processado". A rotina pega os pedidos `pending` há mais de
+10 minutos e tenta de novo. É seguro repetir: o pedido é travado no banco
+e o estorno usa uma chave de idempotência fixa por pedido, então o Mercado
+Pago nunca estorna duas vezes. Rodando a cada 10 min, um cliente afetado
+por uma queda é reembolsado em no máximo ~20 min.
+
+Duas opções pra disparar essas rotas sem agendador nativo na plataforma:
 
 - **Scheduler interno** (`INTERNAL_CRON_ENABLED=true`) — já implementado,
   roda dentro do próprio processo, chama as rotas via loopback com os
   headers certos. Mais simples: nada além de uma env var. Único
   contêiner, então não duplica disparo.
+  O scheduler interno já roda as quatro nas frequências da tabela acima.
 - **Agendador externo** — ex: um workflow do GitHub Actions com
   `on: schedule:` fazendo `curl -X POST https://seu-dominio/api/internal/cron/expire-orders -H "x-cron-secret: ..." -H "x-internal-orchestrator: ..."`.
+  Nesse caso, agende `oversell-refunds` com `cron: "*/10 * * * *"`,
+  `shipping-token-expiry` com `cron: "0 */6 * * *"` e as outras duas com
+  `cron: "0 * * * *"` (o GitHub pode atrasar disparos de
+  `schedule` em alguns minutos — aceitável aqui). Exemplo de crontab:
+  `*/10 * * * * curl -s -X POST https://seu-dominio/api/internal/cron/oversell-refunds -H "x-cron-secret: ..." -H "x-internal-orchestrator: ..."`.
   Mais resiliente a reinício do container (não depende do processo estar
   vivo no momento exato), tem histórico de execução visível no GitHub —
   mas é mais uma coisa pra manter/configurar (os 2 segredos como GitHub
@@ -221,14 +247,34 @@ Nessa ordem, antes de considerar o deploy "pronto":
    TLS/rede com o Redis gerenciado — investigue antes de seguir.
 2. Login (Google, Discord, e-mail) — confirma OAuth redirect URIs batendo
    com o domínio real e que o banco está respondendo.
-3. Fluxo de checkout completo com o Mercado Pago **real** (não sandbox) —
+3. **Dados legais da aba Jurídico preenchidos** (`store_settings.legal_name`,
+   `document`, e especialmente `contact_email` — "E-mail de atendimento").
+   Sem isso: o checkout inteiro recusa com `STORE_LEGAL_INFO_MISSING` (já
+   existia antes) **e** o aviso de "pedido novo pago" pro admin
+   (`notifyAdmin`, item 2 das correções pré-lançamento) não consegue
+   enviar email — fica só na notificação do painel, com um log de aviso +
+   Sentry. Na prática, se o checkout funciona, esse campo já está ok.
+4. **`contact_email` preenchido** — confira direto no banco, não só pelo
+   checkout: `SELECT contact_email <> '' AS contact_email_preenchido FROM
+   store_settings ORDER BY id DESC LIMIT 1;` (como superusuário — com
+   `app_user` a RLS exige `SET app.store_id` antes) tem que dar `true`. É o
+   endereço que recebe todos os avisos por email ao admin (pedido pago,
+   reembolso de overselling, token do Melhor Envio recusado/expirando).
+   Vazio = cada aviso gera um `console.warn` + evento no Sentry
+   (`stage: notifyAdmin.missingContactEmail`) e o email não sai.
+5. Fluxo de checkout completo com o Mercado Pago **real** (não sandbox) —
    confirma credenciais de pagamento e webhook.
-4. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
+6. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
    via `curl` com os headers certos) e confirme no log que
-   `[internalScheduler]` rodou sem erro.
-5. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
-   no banco — deve bater com o número de tabelas multi-tenant (49 no
-   schema desta sessão); confirma que a RLS realmente foi criada no banco
+   `[internalScheduler]` rodou sem erro — inclusive
+   `/api/internal/cron/oversell-refunds`, que roda a cada 10 min.
+7. Sentry (se `SENTRY_DSN` configurado): o primeiro evento de produção
+   tem que aparecer com `environment: production` — vem de `NODE_ENV`
+   (`lib/observability/sentry.ts`); eventos do dev local aparecem como
+   `development`. Filtre por environment no Sentry pra não misturar.
+8. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
+   no banco — deve bater com o número de tabelas multi-tenant (50 no
+   `DB_atual.sql` atual, contando `admin_notifications`); confirma que a RLS realmente foi criada no banco
    de produção, não só no `DB_atual.sql`.
 
 ## 7. Promover report → enforce

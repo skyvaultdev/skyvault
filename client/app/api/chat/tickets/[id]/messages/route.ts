@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getDB } from "@/lib/database/db";
 import { requireCustomer } from "@/lib/auth/customer";
 import { encryptChatBody, decryptChatRows } from "@/lib/chat/messageCrypto";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -55,7 +56,9 @@ export async function POST(req: Request, { params }: Params) {
   if (!ticket) return NextResponse.json({ error: "TICKET_NOT_FOUND" }, { status: 404 });
   if (ticket.status !== "open") return NextResponse.json({ error: "TICKET_CLOSED" }, { status: 409 });
 
-  const body = await req.json();
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const text = String(body?.body ?? "").trim();
   if (!text) return NextResponse.json({ error: "EMPTY_MESSAGE" }, { status: 400 });
 

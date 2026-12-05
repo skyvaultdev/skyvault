@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { slugify } from "@/lib/utils/slugify";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -33,7 +34,9 @@ export async function PATCH(req: Request, { params }: Params) {
 
     var { id } = await params;
     const db = getDB();
-    var body = (await req.json()) as { name?: string; slug?: string; imageUrl?: string | null; productIds?: number[] };
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var body = bodyResult.body as { name?: string; slug?: string; imageUrl?: string | null; productIds?: number[] };
 
     const current = await db.query("SELECT * FROM categories WHERE id = $1", [Number(id)]);
     if (current.rows.length === 0) return fail("NOT_FOUND", 404);

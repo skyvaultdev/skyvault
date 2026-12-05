@@ -3,6 +3,7 @@
 import { fail, ok } from "@/lib/api/response";
 import { getDB } from "@/lib/database/db";
 import { requireCustomer } from "@/lib/auth/customer";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function GET() {
   const { userId, denied } = await requireCustomer();
@@ -25,7 +26,9 @@ export async function POST(req: Request) {
   const { userId, denied } = await requireCustomer();
   if (denied) return denied;
 
-  const body = await req.json().catch(() => ({}));
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const productId = Number(body.productId);
   if (!productId) return fail("INVALID_PRODUCT_ID", 400);
 

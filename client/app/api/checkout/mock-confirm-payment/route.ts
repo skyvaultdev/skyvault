@@ -4,9 +4,10 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { config } from "@/config/configuration";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Endpoint de teste — simula o webhook que o Mercado Pago mandaria quando
 // um Pix/boleto pendente é pago (cartão já confirma na hora, em
@@ -27,7 +28,9 @@ export async function POST(req: Request) {
     const { userId, denied } = await requireCustomer();
     if (denied) return denied;
 
-    const { orderId } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { orderId } = bodyResult.body;
     const orderIdNum = Number(orderId);
     if (!orderIdNum) return fail("INVALID_ORDER_ID", 400);
 
@@ -57,16 +60,9 @@ export async function POST(req: Request) {
       return fail("DELIVERY_FAILED", 500);
     }
 
-    if (!result.alreadyProcessed && result.deliveredItems.length > 0 && result.customerEmail) {
-      // Disparado sem await — mesmo padrão dos outros 3 pontos que chamam
-      // confirmOrderPayment, pra SMTP lento nunca travar a resposta.
-      sendOrderDeliveryEmail({
-        to: result.customerEmail,
-        orderId: orderIdNum,
-        orderNumber: result.order?.order_number,
-        items: result.deliveredItems,
-      }).catch((mailError) => console.error("Falha ao enviar e-mail de entrega:", mailError));
-    }
+    // Disparado sem await — mesmo padrão dos outros pontos que chamam
+    // confirmOrderPayment, pra SMTP lento nunca travar a resposta.
+    sendPostPaymentEmails(result, orderIdNum).catch((err) => console.error(`[mock-confirm-payment] pedido #${orderIdNum}: falha nos emails pós-pagamento —`, err));
 
     return ok({ order: result.order, deliveredItems: result.deliveredItems });
   } catch (error) {

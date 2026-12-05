@@ -4,6 +4,7 @@ import { getDB, withTransaction } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { BASE_POSITIONS, canManageMember, diffList, ensureTeamTables, logTeamAction, positionOfAdmin, roleNames } from "@/lib/team/team";
 import { requireTeamActor } from "@/lib/team/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -32,7 +33,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const targetPos = await positionOfAdmin(db, id, target.role);
     if (!canManageMember(actor, { id, baseRole: target.role, position: targetPos })) return fail("MEMBER_ABOVE_YOUR_LEVEL", 403);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const actorTop = actor.isOwner ? 1000 : actor.position;
 
     let newBase: string | null = null;

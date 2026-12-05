@@ -32,7 +32,8 @@ vi.mock("@/lib/mail/sendOrderConfirmedEmail", () => ({
 }));
 
 const { confirmOrderPayment } = await import("./confirmOrderPayment");
-const { handleOversoldOrder, oversellRefundIdempotencyKey, UNCERTAIN_REFUND_ADVICE } = await import("./handleOversoldOrder");
+const { handleOversoldOrder, UNCERTAIN_REFUND_ADVICE } = await import("./handleOversoldOrder");
+const { orderRefundIdempotencyKey } = await import("./refundIdempotency");
 const { retryStuckOversellRefunds } = await import("./retryStuckOversellRefunds");
 const { sendPostPaymentEmails } = await import("./sendPostPaymentEmails");
 
@@ -193,7 +194,7 @@ describe("handleOversoldOrder — reembolso automático", () => {
 
     expect(outcome).toEqual({ outcome: "refunded" });
     expect(refundMock).toHaveBeenCalledOnce();
-    expect(refundMock).toHaveBeenCalledWith("mp-oversell-ok-123", { idempotencyKey: oversellRefundIdempotencyKey(orderId) });
+    expect(refundMock).toHaveBeenCalledWith("mp-oversell-ok-123", { idempotencyKey: orderRefundIdempotencyKey(orderId) });
 
     const order = await db.query(`SELECT status, oversell_refund_status, attention_note FROM orders WHERE id = $1`, [orderId]);
     expect(order.rows[0]).toMatchObject({ status: "cancelled", oversell_refund_status: "refunded", attention_note: null });
@@ -395,7 +396,7 @@ describe("retryStuckOversellRefunds — rotina que retoma reembolso preso em 'pe
     expect(refundedTxids).not.toContain(recent.txid);
     expect(refundedTxids).not.toContain(refunded.txid);
     expect(refundedTxids).not.toContain(failed.txid);
-    expect(refundMock).toHaveBeenCalledWith(stuck.txid, { idempotencyKey: oversellRefundIdempotencyKey(stuck.orderId) });
+    expect(refundMock).toHaveBeenCalledWith(stuck.txid, { idempotencyKey: orderRefundIdempotencyKey(stuck.orderId) });
 
     const rows = await db.query(
       `SELECT id, status, oversell_refund_status FROM orders WHERE id = ANY($1)`,

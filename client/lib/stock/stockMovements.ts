@@ -4,12 +4,14 @@ import { getDB } from "@/lib/database/db";
 export type StockMovementReason =
   | "sale"              // baixa automática por venda confirmada
   | "cancel_restock"    // devolução ao estoque por cancelamento/devolução de pedido
+  | "refund_restock"    // devolução ao estoque por reembolso de pedido ainda não enviado
   | "manual_adjustment" // staff editou/registrou estoque manualmente (produto ou variação)
   | "product_created";  // estoque inicial definido na criação do produto
 
 export const STOCK_MOVEMENT_REASON_LABELS: Record<StockMovementReason, string> = {
   sale: "Venda",
   cancel_restock: "Estorno (cancelamento/devolução)",
+  refund_restock: "Estorno (reembolso)",
   manual_adjustment: "Ajuste manual",
   product_created: "Cadastro inicial",
 };

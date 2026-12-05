@@ -2,6 +2,7 @@ import { withTransaction } from "@/lib/database/db";
 import { createNotification } from "@/lib/notifications/createNotification";
 import { notifyAdmin } from "@/lib/notifications/notifyAdmin";
 import { refundMercadoPagoPayment, type RefundResult } from "@/lib/payments/mercadoPagoProvider";
+import { orderRefundIdempotencyKey } from "@/lib/payments/refundIdempotency";
 import { sendOversoldRefundEmail } from "@/lib/mail/sendOversoldRefundEmail";
 
 export type OversoldOutcome =
@@ -13,17 +14,10 @@ function money(value: number | string): string {
   return `R$ ${Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
 }
 
-// Chave fixa por pedido: se o processo cair depois de pedir o estorno e
-// antes de gravar o resultado, a próxima tentativa manda a MESMA chave e
-// o Mercado Pago devolve o estorno já feito em vez de estornar de novo.
 // Timeout/erro de rede/5xx: a chamada pode ter chegado ao Mercado Pago.
 // Reembolsar à mão sem conferir poderia devolver o dinheiro duas vezes.
 export const UNCERTAIN_REFUND_ADVICE =
   "o estorno pode ter sido feito — confira no painel do Mercado Pago antes de reembolsar manualmente.";
-
-export function oversellRefundIdempotencyKey(orderId: number): string {
-  return `oversell-refund-order-${orderId}`;
-}
 
 // Correção 3: pedido pago em que faltou estoque pra atender tudo
 // (confirmOrderPayment devolveu oversold = true e deixou
@@ -71,7 +65,7 @@ export async function handleOversoldOrder(orderId: number): Promise<OversoldOutc
 
     let refund: RefundResult;
     if (tx?.provider === "mercadopago" && tx.provider_txid) {
-      refund = await refundMercadoPagoPayment(tx.provider_txid, { idempotencyKey: oversellRefundIdempotencyKey(orderId) });
+      refund = await refundMercadoPagoPayment(tx.provider_txid, { idempotencyKey: orderRefundIdempotencyKey(orderId) });
     } else if (tx?.provider === "mock") {
       // Pagamento de teste (MockPaymentProvider) — não existe dinheiro de
       // verdade pra devolver.

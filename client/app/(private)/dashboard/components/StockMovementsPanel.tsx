@@ -20,7 +20,7 @@ type StockMovement = {
   product_name: string;
   variation_name: string | null;
   change: number;
-  reason: "sale" | "cancel_restock" | "manual_adjustment" | "product_created";
+  reason: "sale" | "cancel_restock" | "refund_restock" | "manual_adjustment" | "product_created";
   order_id: number | null;
   order_number: string | null;
   note: string | null;
@@ -32,6 +32,7 @@ type StockMovement = {
 const REASON_LABELS: Record<StockMovement["reason"], string> = {
   sale: "Venda",
   cancel_restock: "Estorno (cancelamento)",
+  refund_restock: "Estorno (reembolso)",
   manual_adjustment: "Ajuste manual",
   product_created: "Cadastro inicial",
 };
@@ -39,7 +40,8 @@ const REASON_LABELS: Record<StockMovement["reason"], string> = {
 const REASON_FILTERS: Array<{ value: string; label: string }> = [
   { value: "", label: "Todos" },
   { value: "sale", label: "Vendas" },
-  { value: "cancel_restock", label: "Estornos" },
+  { value: "cancel_restock", label: "Estornos (cancelamento)" },
+  { value: "refund_restock", label: "Estornos (reembolso)" },
   { value: "manual_adjustment", label: "Ajustes manuais" },
   { value: "product_created", label: "Cadastros" },
 ];

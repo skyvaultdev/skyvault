@@ -115,7 +115,10 @@ export type RefundResult =
   // uncertain = true: timeout, erro de rede ou 5xx do Mercado Pago — o
   // pedido pode ter chegado lá e o estorno pode ter sido feito. false:
   // recusa clara (4xx), o estorno com certeza não aconteceu.
-  | { ok: false; message: string; uncertain: boolean };
+  // alreadyRefunded = true: o Mercado Pago disse que o pagamento JÁ foi
+  // estornado (ex.: nova tentativa depois que a chave de idempotência
+  // expirou). O dinheiro já voltou — falta só atualizar o pedido.
+  | { ok: false; message: string; uncertain: boolean; alreadyRefunded?: boolean };
 
 // Classifica pelo nome/campos (não instanceof) pra funcionar com qualquer
 // cópia do SDK carregada e com erros crus do fetch.
@@ -130,11 +133,25 @@ export function isUncertainRefundError(error: unknown): boolean {
   return false;
 }
 
+// "Pagamento já estornado". A API de Orders do Mercado Pago documenta isso
+// como HTTP 409 / order_already_refunded; a de pagamentos
+// (/v1/payments/{id}/refunds, a que o SDK usa aqui) não documenta um código
+// próprio — então reconhece por 409 ou pelo texto do erro/causas. Quando
+// não reconhecer, a mensagem genérica de recusa no painel já traz a dica.
+export function isAlreadyRefundedError(error: unknown): boolean {
+  const e = error as { status?: number; error?: string; message?: string; causes?: unknown } | null;
+  if (!e) return false;
+  if (e.status === 409) return true;
+  const text = [e.error, e.message, JSON.stringify(e.causes ?? "")].join(" ");
+  return /already[_ ](been[_ ])?(fully[_ ])?refunded|ya fue (reembolsad|devuelt)|j[áa] foi (estornad|reembolsad)/i.test(text);
+}
+
 // Estorno real de um pagamento já aprovado — chamado pelo staff ao marcar
 // um pedido como "reembolsado" (app/api/admin/orders/[id]/route.ts) e pelo
-// reembolso automático de overselling (lib/payments/handleOversoldOrder.ts,
-// que passa idempotencyKey fixa por pedido: se a mesma chamada for repetida
-// o Mercado Pago devolve o mesmo estorno em vez de estornar de novo).
+// reembolso automático de overselling (lib/payments/handleOversoldOrder.ts).
+// Os dois passam a MESMA idempotencyKey fixa por pedido
+// (lib/payments/refundIdempotency.ts): se a chamada for repetida, o
+// Mercado Pago devolve o mesmo estorno em vez de estornar de novo.
 // Diferente de cancelMercadoPagoPayment: aqui o dinheiro JÁ foi capturado,
 // então é um estorno (refund), não um cancelamento.
 export async function refundMercadoPagoPayment(
@@ -160,7 +177,12 @@ export async function refundMercadoPagoPayment(
     const message =
       (error as { cause?: { message?: string } })?.cause?.message ??
       (error instanceof Error ? error.message : "Erro desconhecido ao reembolsar no Mercado Pago.");
-    return { ok: false, message, uncertain: isUncertainRefundError(error) };
+    return {
+      ok: false,
+      message,
+      uncertain: isUncertainRefundError(error),
+      alreadyRefunded: isAlreadyRefundedError(error),
+    };
   }
 }
 

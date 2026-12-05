@@ -8,17 +8,15 @@ import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { ensureReviewsTable } from "@/lib/reviews/ensureReviewsTable";
+import { sniffFile } from "@/lib/files/sniffFile";
 
 type Params = { params: Promise<{ id: string }> };
 
 const MAX_IMAGES = 4;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
-const IMAGE_EXT: Record<string, string> = {
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/webp": ".webp",
-  "image/gif": ".gif",
-};
+// Content-Type declarado: só um filtro rápido. Quem decide é o conteúdo
+// (sniffFile) — o tipo e o nome vêm de quem faz o upload.
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 function shortName(full: string | null | undefined): string {
   const parts = (full ?? "").trim().split(/\s+/).filter(Boolean);
@@ -90,9 +88,20 @@ export async function POST(req: Request, { params }: Params) {
 
     const files = form.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
     if (files.length > MAX_IMAGES) return fail("TOO_MANY_IMAGES", 400);
+    // Valida TODAS as fotos pelos bytes reais antes de gravar qualquer uma
+    // (mesmo padrão de products/add, home-media, logo e anexos do chat):
+    // antes a extensão vinha do Content-Type do cliente e o conteúdo nunca
+    // era olhado — dava pra gravar HTML/SVG/qualquer coisa em
+    // public/uploads/reviews com "image/png" no cabeçalho. Uma foto
+    // inválida recusa a avaliação inteira (400), nada fica gravado.
+    const images: { bytes: Buffer; ext: string }[] = [];
     for (const file of files) {
-      if (!IMAGE_EXT[file.type]) return fail("INVALID_IMAGE_TYPE", 400);
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) return fail("INVALID_IMAGE_TYPE", 400);
       if (file.size > MAX_IMAGE_SIZE) return fail("IMAGE_TOO_LARGE", 400);
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const sniffed = sniffFile(bytes);
+      if (!sniffed || sniffed.kind !== "image") return fail("INVALID_IMAGE_TYPE", 400);
+      images.push({ bytes, ext: sniffed.ext });
     }
 
     await ensureReviewsTable();
@@ -112,12 +121,13 @@ export async function POST(req: Request, { params }: Params) {
     if (existing.rows.length > 0) return fail("ALREADY_REVIEWED", 409);
 
     const urls: string[] = [];
-    if (files.length > 0) {
+    if (images.length > 0) {
       const dir = path.join(process.cwd(), "public", "uploads", "reviews");
       await mkdir(dir, { recursive: true });
-      for (const file of files) {
-        const name = `${crypto.randomUUID()}${IMAGE_EXT[file.type]}`;
-        await writeFile(path.join(dir, name), Buffer.from(await file.arrayBuffer()));
+      for (const image of images) {
+        // Extensão pelo conteúdo real, não pelo tipo declarado.
+        const name = `${crypto.randomUUID()}${image.ext}`;
+        await writeFile(path.join(dir, name), image.bytes);
         urls.push(`/uploads/reviews/${name}`);
       }
     }

@@ -4,8 +4,22 @@ import { getDB } from "@/lib/database/db";
 // ainda não rodou — mesmo padrão usado pelas outras tabelas novas deste
 // projeto. Mantém RLS/policy desde a criação (não repete o erro de
 // wishlist_items/data_subject_requests, que nasceram sem isso).
+//
+// Se a tabela já existe, sai SEM rodar DDL nenhum: ALTER TABLE (RLS) exige
+// ser dono da tabela, e se a migração tiver sido aplicada por outro role
+// (ex.: superuser) o app_user não é o dono — o DDL quebraria o notifyAdmin
+// inteiro, inclusive o alerta de reembolso que falhou. Com a tabela
+// criada pela migração, RLS/policy/índices já vieram de lá.
+let tableReady = false;
+
 export async function ensureAdminNotificationsTable() {
+  if (tableReady) return;
   const db = getDB();
+  const existsRes = await db.query(`SELECT to_regclass('public.admin_notifications') IS NOT NULL AS exists`);
+  if (existsRes.rows[0]?.exists) {
+    tableReady = true;
+    return;
+  }
   await db.query(`
     CREATE TABLE IF NOT EXISTS admin_notifications (
       id SERIAL PRIMARY KEY,
@@ -42,4 +56,5 @@ export async function ensureAdminNotificationsTable() {
   `);
   await db.query(`CREATE INDEX IF NOT EXISTS admin_notifications_unread_idx ON admin_notifications (store_id) WHERE read_at IS NULL`);
   await db.query(`CREATE INDEX IF NOT EXISTS admin_notifications_created_idx ON admin_notifications (store_id, created_at DESC)`);
+  tableReady = true;
 }

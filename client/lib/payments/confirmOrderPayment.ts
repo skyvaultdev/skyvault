@@ -3,7 +3,11 @@ import path from "path";
 import { withTransaction } from "@/lib/database/db";
 import type { DeliveredDigitalItem } from "@/lib/mail/sendOrderDeliveryEmail";
 import { ensureStockMovementsTable, logStockMovement } from "@/lib/stock/stockMovements";
-import { ensureOrderItemDeliverySnapshotColumns, ensureOrderAttentionColumn } from "@/lib/orders/deliverySnapshot";
+import type { PoolClient } from "pg";
+import {
+  ensureOrderItemDeliverySnapshotColumns,
+  ensureOrderAttentionColumn,
+} from "@/lib/orders/deliverySnapshot";
 import { ensureResellerTables } from "@/lib/resellers/ensureResellerTables";
 import { creditResellerCommissions } from "@/lib/resellers/creditCommissions";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
@@ -31,7 +35,95 @@ export type ConfirmOrderPaymentResult = {
   deliveredItems: DeliveredDigitalItem[];
   hasPhysical: boolean;
   stockShortages: StockShortage[];
+  // true = faltou estoque (físico ou chave) pra atender o pedido INTEIRO.
+  // Nesse caso nada foi debitado nem entregue — o pedido fica "paid" com
+  // oversell_refund_status = 'pending' e quem chamou deve disparar
+  // handleOversoldOrder() (via sendPostPaymentEmails) pra reembolsar o
+  // valor total e cancelar. Decisão de negócio: nunca entrega parcial.
+  oversold: boolean;
 };
+
+type StockTarget = {
+  table: "products" | "product_variations";
+  id: number;
+  isPhysical: boolean;
+  requested: number;
+  productName: string;
+  variationName: string | null;
+};
+
+// Confere, ANTES de debitar/entregar qualquer coisa, se dá pra atender o
+// pedido inteiro. Trava (FOR UPDATE) cada linha de produto/variação em
+// ordem fixa (tabela, id) — duas confirmações concorrentes disputando os
+// mesmos produtos sempre pegam as travas na mesma ordem, sem deadlock, e
+// a segunda só enxerga o estoque depois da primeira commitar. Itens
+// repetidos do mesmo produto/variação são somados (senão dois itens de 1
+// unidade passariam com só 1 em estoque). Só físico e chave bloqueiam:
+// arquivo/infinito são entregues mesmo com stock_count zerado.
+type OrderItemStockRow = {
+  product_id: number | string | null;
+  variation_id: number | string | null;
+  quantity: number;
+  product_type: string;
+  product_name: string;
+  variation_name: string | null;
+};
+
+async function findBlockingShortages(client: PoolClient, items: OrderItemStockRow[]): Promise<StockShortage[]> {
+  const targets = new Map<string, StockTarget>();
+  for (const item of items) {
+    const isVariation = item.variation_id != null;
+    const id = Number(isVariation ? item.variation_id : item.product_id);
+    if (!id) continue;
+    const table = isVariation ? "product_variations" : "products";
+    const key = `${table}:${id}`;
+    const existing = targets.get(key);
+    if (existing) {
+      existing.requested += Number(item.quantity);
+    } else {
+      targets.set(key, {
+        table, id, isPhysical: item.product_type === "physical", requested: Number(item.quantity),
+        productName: item.product_name, variationName: item.variation_name ?? null,
+      });
+    }
+  }
+
+  const sorted = [...targets.values()].sort((a, b) => (a.table === b.table ? a.id - b.id : a.table < b.table ? -1 : 1));
+
+  const shortages: StockShortage[] = [];
+  for (const target of sorted) {
+    const infoRes = await client.query(
+      `SELECT stock_type, stock_count, is_unlimited FROM ${target.table} WHERE id = $1 FOR UPDATE`,
+      [target.id]
+    );
+    const info = infoRes.rows[0];
+    if (!info) continue; // produto/variação removido depois da compra — mesmo tratamento do loop de entrega
+
+    let available: number | null = null;
+    if (target.isPhysical) {
+      if (!info.is_unlimited) available = Number(info.stock_count ?? 0);
+    } else if (info.stock_type === "key") {
+      const keyColumn = target.table === "product_variations" ? "variation_id" : "product_id";
+      const keysRes = await client.query(
+        `SELECT COUNT(*) AS n FROM stock_keys WHERE ${keyColumn} = $1 AND is_sold = false`,
+        [target.id]
+      );
+      available = Number(keysRes.rows[0]?.n ?? 0);
+    }
+
+    if (available !== null && available < target.requested) {
+      shortages.push({
+        productName: target.productName,
+        variationName: target.variationName,
+        requested: target.requested,
+        delivered: 0,
+        shortage: target.requested - available,
+        blocksDelivery: true,
+      });
+    }
+  }
+  return shortages;
+}
 
 // Núcleo atômico da confirmação de pagamento — chamado tanto pelo endpoint
 // de teste (mock-confirm-payment) quanto pelo webhook real do Mercado Pago
@@ -42,6 +134,9 @@ export async function confirmOrderPayment(orderId: number): Promise<ConfirmOrder
   await ensureStockMovementsTable();
   await ensureOrderItemDeliverySnapshotColumns();
   await ensureOrderAttentionColumn();
+  // oversell_refund_status NÃO tem ensure* aqui de propósito: vem só pela
+  // migração 2026-12-05_order_oversell_refund.sql / DB_atual.sql (DDL em
+  // tempo de execução exige ser dono da tabela).
   await ensureResellerTables();
   await ensureNotificationsTable();
   return withTransaction(async (client) => {
@@ -55,7 +150,47 @@ export async function confirmOrderPayment(orderId: number): Promise<ConfirmOrder
     const customerEmail = emailRes.rows[0]?.email ?? null;
 
     if (order.status === "paid" || order.status === "delivered") {
-      return { alreadyProcessed: true, order, customerEmail, deliveredItems: [], hasPhysical: false, stockShortages: [] };
+      return { alreadyProcessed: true, order, customerEmail, deliveredItems: [], hasPhysical: false, stockShortages: [], oversold: false };
+    }
+
+    const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1 ORDER BY id`, [orderId]);
+    const hasPhysicalItem = itemsRes.rows.some((item) => item.product_type === "physical");
+
+    // Overselling (correção 3): se não dá pra atender TUDO, não debita
+    // estoque, não entrega nada, não conta uso de cupom, não gera
+    // comissão nem envio. O dinheiro entrou de verdade, então o pedido e
+    // a transação viram "paid" — mas com oversell_refund_status =
+    // 'pending', que é o sinal pro handleOversoldOrder() reembolsar o
+    // valor total e cancelar. Como o pedido já fica "paid", uma nova
+    // chamada (webhook reenviado) cai no alreadyProcessed acima e não
+    // dispara um segundo reembolso.
+    const blockingShortages = await findBlockingShortages(client, itemsRes.rows);
+    if (blockingShortages.length > 0) {
+      const note = blockingShortages
+        .map((s) => `${s.productName}${s.variationName ? ` (${s.variationName})` : ""}: pedidos ${s.requested}, faltaram ${s.shortage}`)
+        .join(" | ");
+      console.error(`[confirmOrderPayment] pedido #${orderId}: estoque insuficiente — ${note}. Pedido será cancelado e reembolsado.`);
+
+      await client.query(
+        `UPDATE payment_transactions SET status = 'paid', updated_at = NOW() WHERE order_id = $1 AND status != 'paid'`,
+        [orderId]
+      );
+      const oversoldRes = await client.query(
+        `UPDATE orders
+         SET status = 'paid', paid_at = NOW(), oversell_refund_status = 'pending',
+             attention_note = $2
+         WHERE id = $1 RETURNING *`,
+        [orderId, `Estoque insuficiente — reembolso automático em andamento. ${note}`]
+      );
+      return {
+        alreadyProcessed: false,
+        order: oversoldRes.rows[0],
+        customerEmail,
+        deliveredItems: [],
+        hasPhysical: hasPhysicalItem,
+        stockShortages: blockingShortages,
+        oversold: true,
+      };
     }
 
     // Cupom só conta uso quando o pedido É pago de verdade — create-order
@@ -114,8 +249,6 @@ export async function confirmOrderPayment(orderId: number): Promise<ConfirmOrder
     );
 
     await client.query(`UPDATE orders SET status = 'paid', paid_at = NOW() WHERE id = $1`, [orderId]);
-
-    const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId]);
 
     const deliveredItems: DeliveredDigitalItem[] = [];
     const stockShortages: StockShortage[] = [];
@@ -374,6 +507,6 @@ export async function confirmOrderPayment(orderId: number): Promise<ConfirmOrder
       data: { orderId },
     });
 
-    return { alreadyProcessed: false, order: finalOrder, customerEmail, deliveredItems, hasPhysical, stockShortages };
+    return { alreadyProcessed: false, order: finalOrder, customerEmail, deliveredItems, hasPhysical, stockShortages, oversold: false };
   });
 }

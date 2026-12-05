@@ -2,6 +2,8 @@ import type { ConfirmOrderPaymentResult } from "@/lib/payments/confirmOrderPayme
 import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
 import { sendOrderConfirmedEmail } from "@/lib/mail/sendOrderConfirmedEmail";
 import { notifyAdmin } from "@/lib/notifications/notifyAdmin";
+import { handleOversoldOrder } from "@/lib/payments/handleOversoldOrder";
+import { captureException } from "@/lib/observability/sentry";
 
 // Ponto único chamado pelos 5 lugares que confirmam pagamento (webhook,
 // pay, check-payment, mock-confirm-payment, confirmação manual do admin)
@@ -14,6 +16,20 @@ import { notifyAdmin } from "@/lib/notifications/notifyAdmin";
 // avisados na primeira vez.
 export async function sendPostPaymentEmails(result: ConfirmOrderPaymentResult, orderId: number): Promise<void> {
   if (result.alreadyProcessed) return;
+
+  // Overselling (correção 3): nada foi entregue — em vez de "pedido
+  // confirmado", o pedido é cancelado e reembolsado, e o cliente/admin
+  // recebem esse aviso (ver handleOversoldOrder).
+  if (result.oversold) {
+    // Erro inesperado (ex.: banco fora) deixa o pedido em 'pending' com a
+    // attention_note "reembolso automático em andamento" — vai pro Sentry
+    // pra alguém olhar; o reembolso em si nunca foi pedido nesse caso.
+    await handleOversoldOrder(orderId).catch((err) => {
+      console.error(`[sendPostPaymentEmails] pedido #${orderId}: falha no reembolso automático de overselling —`, err);
+      captureException(err, { stage: "handleOversoldOrder", orderId });
+    });
+    return;
+  }
 
   if (result.deliveredItems.length > 0 && result.customerEmail) {
     sendOrderDeliveryEmail({

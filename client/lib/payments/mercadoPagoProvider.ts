@@ -102,26 +102,65 @@ export async function cancelMercadoPagoPayment(paymentId: string): Promise<void>
   await payment.cancel({ id: paymentId });
 }
 
+// Limite da chamada de estorno. O SDK, por padrão, espera 60s por
+// tentativa e repete até 3 vezes (com espera crescente) — no reembolso
+// automático de overselling a trava do pedido fica presa durante essa
+// chamada, então isso poderia segurá-la por minutos. Aqui: uma tentativa
+// só, de no máximo 10s. Repetir não ajudaria: num timeout o resultado já
+// é incerto e quem decide é o staff (ver isUncertainRefundError).
+export const REFUND_TIMEOUT_MS = 10_000;
+
+export type RefundResult =
+  | { ok: true }
+  // uncertain = true: timeout, erro de rede ou 5xx do Mercado Pago — o
+  // pedido pode ter chegado lá e o estorno pode ter sido feito. false:
+  // recusa clara (4xx), o estorno com certeza não aconteceu.
+  | { ok: false; message: string; uncertain: boolean };
+
+// Classifica pelo nome/campos (não instanceof) pra funcionar com qualquer
+// cópia do SDK carregada e com erros crus do fetch.
+export function isUncertainRefundError(error: unknown): boolean {
+  const e = error as { name?: string; error?: string; status?: number } | null;
+  if (!e) return false;
+  if (e.name === "MPConnectionError" || e.error === "connection_error") return true;
+  if (e.name === "MPServerError") return true;
+  if (typeof e.status === "number" && e.status >= 500) return true;
+  if (e.name === "AbortError" || e.name === "TimeoutError") return true;
+  if (e.name === "TypeError" && /fetch failed|network/i.test(String((error as Error).message))) return true;
+  return false;
+}
+
 // Estorno real de um pagamento já aprovado — chamado pelo staff ao marcar
-// um pedido como "reembolsado" (app/api/admin/orders/[id]/route.ts), nunca
-// automaticamente. Diferente de cancelMercadoPagoPayment: aqui o dinheiro
-// JÁ foi capturado, então é um estorno (refund), não um cancelamento.
+// um pedido como "reembolsado" (app/api/admin/orders/[id]/route.ts) e pelo
+// reembolso automático de overselling (lib/payments/handleOversoldOrder.ts,
+// que passa idempotencyKey fixa por pedido: se a mesma chamada for repetida
+// o Mercado Pago devolve o mesmo estorno em vez de estornar de novo).
+// Diferente de cancelMercadoPagoPayment: aqui o dinheiro JÁ foi capturado,
+// então é um estorno (refund), não um cancelamento.
 export async function refundMercadoPagoPayment(
-  paymentId: string
-): Promise<{ ok: true } | { ok: false; message: string }> {
+  paymentId: string,
+  options?: { idempotencyKey?: string }
+): Promise<RefundResult> {
   const creds = await loadMercadoPagoCredentials();
-  if (!creds) return { ok: false, message: "Mercado Pago não configurado." };
+  if (!creds) return { ok: false, message: "Mercado Pago não configurado.", uncertain: false };
 
   try {
     const client = new MercadoPagoConfig({ accessToken: creds.accessToken });
     const refund = new PaymentRefund(client);
-    await refund.total({ payment_id: paymentId });
+    await refund.total({
+      payment_id: paymentId,
+      requestOptions: {
+        timeout: REFUND_TIMEOUT_MS,
+        maxRetries: 0,
+        ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+      },
+    });
     return { ok: true };
   } catch (error) {
     const message =
       (error as { cause?: { message?: string } })?.cause?.message ??
       (error instanceof Error ? error.message : "Erro desconhecido ao reembolsar no Mercado Pago.");
-    return { ok: false, message };
+    return { ok: false, message, uncertain: isUncertainRefundError(error) };
   }
 }
 

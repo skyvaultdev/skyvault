@@ -2997,6 +2997,47 @@ SET row_security = on;
 
 SET app.store_id = '1';
 
+-- =====================================================================
+-- Correções pré-lançamento (incorporadas das migrações avulsas — ficam
+-- ANTES do bloco que passa a posse de tudo pro app_user, logo abaixo,
+-- pra que as tabelas novas também fiquem com dono app_user):
+--   2026-10-29_admin_notifications.sql  (item 2: notificações do staff)
+--   2026-12-05_order_oversell_refund.sql (item 3: reembolso de overselling)
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS public.admin_notifications (
+  id SERIAL PRIMARY KEY,
+  type text NOT NULL,
+  title text NOT NULL,
+  body text,
+  data jsonb,
+  read_at timestamp with time zone,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  store_id integer NOT NULL
+    DEFAULT (NULLIF(current_setting('app.store_id'::text, true), ''::text))::integer
+    REFERENCES public.stores(id) ON DELETE RESTRICT
+);
+
+ALTER TABLE public.admin_notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.admin_notifications FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON public.admin_notifications;
+CREATE POLICY tenant_isolation ON public.admin_notifications USING ((store_id = (NULLIF(current_setting('app.store_id'::text, true), ''::text))::integer)) WITH CHECK ((store_id = (NULLIF(current_setting('app.store_id'::text, true), ''::text))::integer));
+
+CREATE INDEX IF NOT EXISTS admin_notifications_unread_idx ON public.admin_notifications USING btree (store_id) WHERE (read_at IS NULL);
+CREATE INDEX IF NOT EXISTS admin_notifications_created_idx ON public.admin_notifications USING btree (store_id, created_at DESC);
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS oversell_refund_status text;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_constraint WHERE conname = 'orders_oversell_refund_status_check'
+  ) THEN
+    ALTER TABLE public.orders ADD CONSTRAINT orders_oversell_refund_status_check
+      CHECK (oversell_refund_status IS NULL OR oversell_refund_status IN ('pending', 'refunded', 'failed'));
+  END IF;
+END $$;
+
 INSERT INTO stores (id, slug, name) VALUES (1, 'principal', 'Loja principal') ON CONFLICT (id) DO NOTHING;
 SELECT setval(pg_get_serial_sequence('stores', 'id'), GREATEST(1, (SELECT MAX(id) FROM stores)));
 

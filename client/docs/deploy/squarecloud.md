@@ -195,15 +195,39 @@ Node, mas não testado aqui de ponta a ponta).
 
 ## Crons
 
-Duas opções pra disparar `/api/internal/cron/{expire-orders,abandoned-cart-email}`
-sem agendador nativo na plataforma:
+Três rotinas, todas `POST` com os headers `x-cron-secret` e
+`x-internal-orchestrator`:
+
+| Rota | Frequência | O que faz |
+|---|---|---|
+| `/api/internal/cron/expire-orders` | a cada 1h | expira pedidos `pending_payment` velhos |
+| `/api/internal/cron/abandoned-cart-email` | a cada 1h | email de carrinho abandonado |
+| `/api/internal/cron/oversell-refunds` | **a cada 10 min** | retoma o reembolso automático de overselling que ficou preso |
+
+**Por que `oversell-refunds` existe e por que a cada 10 min.** Quando um
+pedido é pago mas falta estoque, ele fica com
+`oversell_refund_status = 'pending'` até o reembolso automático terminar.
+Se o processo cair nesse meio-tempo (restart no deploy, banco fora), o
+pedido ficaria preso para sempre, porque uma nova confirmação de pagamento
+cai em "já processado". A rotina pega os pedidos `pending` há mais de
+10 minutos e tenta de novo. É seguro repetir: o pedido é travado no banco
+e o estorno usa uma chave de idempotência fixa por pedido, então o Mercado
+Pago nunca estorna duas vezes. Rodando a cada 10 min, um cliente afetado
+por uma queda é reembolsado em no máximo ~20 min.
+
+Duas opções pra disparar essas rotas sem agendador nativo na plataforma:
 
 - **Scheduler interno** (`INTERNAL_CRON_ENABLED=true`) — já implementado,
   roda dentro do próprio processo, chama as rotas via loopback com os
   headers certos. Mais simples: nada além de uma env var. Único
   contêiner, então não duplica disparo.
+  O scheduler interno já roda as três nas frequências da tabela acima.
 - **Agendador externo** — ex: um workflow do GitHub Actions com
   `on: schedule:` fazendo `curl -X POST https://seu-dominio/api/internal/cron/expire-orders -H "x-cron-secret: ..." -H "x-internal-orchestrator: ..."`.
+  Nesse caso, agende `oversell-refunds` com `cron: "*/10 * * * *"` e as
+  outras duas com `cron: "0 * * * *"` (o GitHub pode atrasar disparos de
+  `schedule` em alguns minutos — aceitável aqui). Exemplo de crontab:
+  `*/10 * * * * curl -s -X POST https://seu-dominio/api/internal/cron/oversell-refunds -H "x-cron-secret: ..." -H "x-internal-orchestrator: ..."`.
   Mais resiliente a reinício do container (não depende do processo estar
   vivo no momento exato), tem histórico de execução visível no GitHub —
   mas é mais uma coisa pra manter/configurar (os 2 segredos como GitHub
@@ -232,10 +256,11 @@ Nessa ordem, antes de considerar o deploy "pronto":
    confirma credenciais de pagamento e webhook.
 5. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
    via `curl` com os headers certos) e confirme no log que
-   `[internalScheduler]` rodou sem erro.
+   `[internalScheduler]` rodou sem erro — inclusive
+   `/api/internal/cron/oversell-refunds`, que roda a cada 10 min.
 6. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
-   no banco — deve bater com o número de tabelas multi-tenant (49 no
-   schema desta sessão); confirma que a RLS realmente foi criada no banco
+   no banco — deve bater com o número de tabelas multi-tenant (50 no
+   `DB_atual.sql` atual, contando `admin_notifications`); confirma que a RLS realmente foi criada no banco
    de produção, não só no `DB_atual.sql`.
 
 ## 7. Promover report → enforce

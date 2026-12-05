@@ -5,7 +5,11 @@ import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph } from "@/lib/
 import { captureException } from "@/lib/observability/sentry";
 import { ensureAdminNotificationsTable } from "@/lib/notifications/ensureAdminNotificationsTable";
 
-export type AdminNotificationType = "new_paid_order" | "overselling_refund_failed" | "shipping_token_invalid";
+export type AdminNotificationType =
+  | "new_paid_order"
+  | "overselling_refunded"
+  | "overselling_refund_failed"
+  | "shipping_token_invalid";
 
 // Aviso operacional pro dono/staff (não pro cliente) — usado hoje pelos
 // itens 2 (pedido novo pago), 3 (reembolso automático de overselling

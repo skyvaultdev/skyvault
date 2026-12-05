@@ -29,3 +29,15 @@ CREATE POLICY tenant_isolation ON admin_notifications
 
 CREATE INDEX IF NOT EXISTS admin_notifications_unread_idx ON admin_notifications (store_id) WHERE read_at IS NULL;
 CREATE INDEX IF NOT EXISTS admin_notifications_created_idx ON admin_notifications (store_id, created_at DESC);
+
+-- Dono = app_user (mesmo critério de 2026-09-25_multi_tenant_phase2b_app_role.sql).
+-- Se esta migração for rodada como superuser, a tabela nasceria com dono
+-- "postgres" e o app_user não conseguiria rodar nenhum DDL nela. Também
+-- leva junto a sequence do SERIAL. Condicional: em bancos sem app_user
+-- (single-tenant antigo) não faz nada.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+    ALTER TABLE admin_notifications OWNER TO app_user;
+  END IF;
+END $$;

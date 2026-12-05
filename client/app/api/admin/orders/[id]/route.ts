@@ -577,11 +577,12 @@ export async function PATCH(req: Request, { params }: Params) {
         }
 
         const emailSent = !result.alreadyProcessed && !!result.customerEmail;
-        if (emailSent) {
-          // Disparado sem await, mesmo padrão dos outros pontos que chamam
-          // confirmOrderPayment (webhook, pay, check-payment, mock-confirm).
-          sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[admin.manual_confirm] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
-        }
+        // Sempre chamado (ele mesmo ignora reprocessamento e cliente sem
+        // email) — antes só rodava se havia email do cliente, o que pularia
+        // o reembolso de overselling e o aviso ao admin. Disparado sem
+        // await, mesmo padrão dos outros pontos que chamam
+        // confirmOrderPayment (webhook, pay, check-payment, mock-confirm).
+        sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[admin.manual_confirm] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
 
         await logTeamAction(db, staffEmail ?? "desconhecido", "order.manual_confirm_payment", `pedido #${orderId}`, { reason });
 

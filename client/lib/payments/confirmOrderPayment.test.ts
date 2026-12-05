@@ -312,7 +312,7 @@ describe("confirmOrderPayment — tipos de entrega digital: arquivo e chave", ()
     }
   });
 
-  it("registra falta de chaves como shortage em vez de entregar menos do que o pedido sem avisar", async () => {
+  it("falta de chaves: não entrega NENHUMA (nem a que existia) e marca o pedido pra cancelar e reembolsar", async () => {
     const db = getDB();
     const productRes = await db.query(
       `INSERT INTO products (name, price, product_type, stock_type, stock_count, is_unlimited, active)
@@ -329,12 +329,18 @@ describe("confirmOrderPayment — tipos de entrega digital: arquivo e chave", ()
 
       const result = await confirmOrderPayment(orderId);
 
-      expect(result.deliveredItems).toHaveLength(1); // só a 1 chave que existia
+      // Decisão de negócio (correção 3): nada de entrega parcial — o
+      // pedido inteiro é cancelado e reembolsado, então a única chave em
+      // estoque continua disponível pra outro cliente.
+      expect(result.oversold).toBe(true);
+      expect(result.deliveredItems).toHaveLength(0);
       expect(result.stockShortages).toHaveLength(1);
-      expect(result.stockShortages[0]).toMatchObject({ requested: 3, delivered: 1, shortage: 2 });
+      expect(result.stockShortages[0]).toMatchObject({ requested: 3, delivered: 0, shortage: 2 });
 
       const stockRow = await db.query(`SELECT stock_count FROM products WHERE id = $1`, [productId]);
-      expect(stockRow.rows[0].stock_count).toBe(4); // decrementou só 1 (a chave que existia), não 3
+      expect(stockRow.rows[0].stock_count).toBe(5);
+      const keyRow = await db.query(`SELECT is_sold, order_id FROM stock_keys WHERE product_id = $1`, [productId]);
+      expect(keyRow.rows[0]).toMatchObject({ is_sold: false, order_id: null });
     } finally {
       await db.query(`DELETE FROM stock_keys WHERE product_id = $1`, [productId]);
       if (orderId) await cleanupOrder(db, orderId);
@@ -381,30 +387,35 @@ describe("confirmOrderPayment — redução de estoque (Fase 3)", () => {
     await cleanupOrder(db, orderId);
   });
 
-  it("detecta e registra estoque insuficiente em vez de vender silenciosamente além do disponível", async () => {
+  it("detecta estoque insuficiente e não debita nada (pedido vai pra cancelamento + reembolso)", async () => {
     const db = getDB();
     // Só sobraram 2 unidades (do teste anterior) — pede 10.
     const orderId = await createOrderWithItem(db, userId, productId, 10, "physical", "[TESTE] Produto Físico Limitado");
 
     const result = await confirmOrderPayment(orderId);
 
+    expect(result.oversold).toBe(true);
     expect(result.stockShortages).toHaveLength(1);
     expect(result.stockShortages[0]).toMatchObject({
       productName: "[TESTE] Produto Físico Limitado",
       requested: 10,
-      delivered: 2,
+      delivered: 0,
       shortage: 8,
     });
 
     const stockRow = await db.query(`SELECT stock_count FROM products WHERE id = $1`, [productId]);
-    expect(stockRow.rows[0].stock_count).toBe(0); // nunca fica negativo
+    expect(stockRow.rows[0].stock_count).toBe(2); // intacto — nada foi vendido
 
     const movementRow = await db.query(
-      `SELECT change, note FROM stock_movements WHERE product_id = $1 AND order_id = $2`,
+      `SELECT COUNT(*)::int AS n FROM stock_movements WHERE product_id = $1 AND order_id = $2`,
       [productId, orderId]
     );
-    expect(movementRow.rows[0].change).toBe(-2); // decrementa só o que existia de verdade
-    expect(movementRow.rows[0].note).toMatch(/insuficiente/i);
+    expect(movementRow.rows[0].n).toBe(0);
+
+    const orderRow = await db.query(`SELECT status, oversell_refund_status, attention_note FROM orders WHERE id = $1`, [orderId]);
+    expect(orderRow.rows[0].status).toBe("paid");
+    expect(orderRow.rows[0].oversell_refund_status).toBe("pending");
+    expect(orderRow.rows[0].attention_note).toMatch(/Estoque insuficiente/);
 
     await cleanupOrder(db, orderId);
   });

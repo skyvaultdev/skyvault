@@ -2,7 +2,7 @@ import { config } from "@/config/configuration";
 
 // Item e do deploy na Square Cloud — a plataforma não tem agendador nativo
 // (cron), então alguém precisa disparar periodicamente POST
-// /api/internal/cron/{expire-orders,abandoned-cart-email}. Em vez de um
+// /api/internal/cron/{expire-orders,abandoned-cart-email,oversell-refunds}. Em vez de um
 // serviço externo (GitHub Actions schedule, cron-job.org — ver
 // docs/deploy/squarecloud.md pra essa alternativa), este scheduler roda
 // DENTRO do próprio processo e chama as mesmas rotas via HTTP
@@ -18,6 +18,10 @@ import { config } from "@/config/configuration";
 
 const EXPIRE_ORDERS_INTERVAL_MS = 60 * 60 * 1000; // 1h, mesma cadência do crontab documentado
 const ABANDONED_CART_INTERVAL_MS = 60 * 60 * 1000; // 1h
+// Reembolso de overselling preso em 'pending' (só pega pedidos com mais
+// de 10 min) — 10 min aqui = no pior caso ~20 min até o cliente ser
+// reembolsado depois de uma queda.
+const OVERSELL_REFUNDS_INTERVAL_MS = 10 * 60 * 1000; // 10 min
 
 async function callInternalCron(path: string): Promise<void> {
   const port = process.env.PORT || "3000";
@@ -57,5 +61,6 @@ export function startInternalCronScheduler(): void {
 
   setInterval(() => void callInternalCron("/api/internal/cron/expire-orders"), EXPIRE_ORDERS_INTERVAL_MS);
   setInterval(() => void callInternalCron("/api/internal/cron/abandoned-cart-email"), ABANDONED_CART_INTERVAL_MS);
-  console.log("[internalScheduler] iniciado — expire-orders e abandoned-cart-email a cada 1h.");
+  setInterval(() => void callInternalCron("/api/internal/cron/oversell-refunds"), OVERSELL_REFUNDS_INTERVAL_MS);
+  console.log("[internalScheduler] iniciado — expire-orders e abandoned-cart-email a cada 1h, oversell-refunds a cada 10 min.");
 }

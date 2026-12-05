@@ -18,6 +18,12 @@ vi.mock("next/headers", () => ({
 vi.mock("@/lib/mail/sendOrderDeliveryEmail", () => ({
   sendOrderDeliveryEmail: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock("@/lib/mail/sendOrderConfirmedEmail", () => ({
+  sendOrderConfirmedEmail: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/notifications/notifyAdmin", () => ({
+  notifyAdmin: vi.fn().mockResolvedValue(undefined),
+}));
 
 const { PATCH } = await import("./route");
 

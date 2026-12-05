@@ -10,6 +10,7 @@ import PermissionGuard from "./components/PermissionGuard";
 import HomePreviewAccurate from "./components/HomePreviewAccurate";
 import StaffChatPanel from "./components/StaffChatPanel";
 import OrdersPanel from "./components/OrdersPanel";
+import AdminNotificationsPanel from "./components/AdminNotificationsPanel";
 import ShippingCarriersPanel from "./components/ShippingCarriersPanel";
 import PaymentsSettingsPanel from "./components/PaymentsSettingsPanel";
 import GeneralSettingsPanel from "./components/GeneralSettingsPanel";
@@ -103,6 +104,7 @@ const TAB_PERMISSIONS: Record<DashboardTab, Permission> = {
   chat: "chat.access",
   equipe: "team.manage",
   pedidos: "orders.read",
+  notificacoes: "orders.manage",
   transportadoras: "shipping.manage",
   pagamentos: "payments.manage",
   revendedores: "resellers.manage",
@@ -276,6 +278,7 @@ export default function Dashboard() {
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [questionsUnreadCount, setQuestionsUnreadCount] = useState(0);
   const [lowStockCount, setLowStockCount] = useState(0);
+  const [adminNotificationsUnreadCount, setAdminNotificationsUnreadCount] = useState(0);
 
   useEffect(() => {
     async function loadChatUnread() {
@@ -308,13 +311,30 @@ export default function Dashboard() {
         // ignora erro pontual
       }
     }
+    async function loadAdminNotificationsUnread() {
+      try {
+        const res = await fetch("/api/admin/notifications/unread-count", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json();
+        setAdminNotificationsUnreadCount(Number(json.data?.count) || 0);
+      } catch {
+        // ignora erro pontual
+      }
+    }
     void loadQuestionsUnread();
     const questionsInterval = setInterval(loadQuestionsUnread, 20000);
     void loadChatUnread();
     const interval = setInterval(loadChatUnread, 8000);
     void loadLowStockCount();
     const lowStockInterval = setInterval(loadLowStockCount, 60000);
-    return () => { clearInterval(interval); clearInterval(questionsInterval); clearInterval(lowStockInterval); };
+    void loadAdminNotificationsUnread();
+    const adminNotificationsInterval = setInterval(loadAdminNotificationsUnread, 20000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(questionsInterval);
+      clearInterval(lowStockInterval);
+      clearInterval(adminNotificationsInterval);
+    };
   }, []);
 
   const canEditMember = (currentRole: AdminRole | null, targetRole: string | undefined): boolean => {
@@ -854,6 +874,10 @@ export default function Dashboard() {
 
     if (selectedTab === "pedidos") {
       return renderProtected("pedidos", <OrdersPanel canManage={permissions.includes("orders.manage")} />);
+    }
+
+    if (selectedTab === "notificacoes") {
+      return renderProtected("notificacoes", <AdminNotificationsPanel />);
     }
 
     if (selectedTab === "transportadoras") {
@@ -1401,6 +1425,7 @@ export default function Dashboard() {
               permissionsLoading={permissionsLoading}
               chatUnreadCount={chatUnreadCount}
               questionsUnreadCount={questionsUnreadCount}
+              adminNotificationsUnreadCount={adminNotificationsUnreadCount}
             />
             <div className="tabContentContainer" key={selectedTab}>{renderTabContent()}</div>
           </div>

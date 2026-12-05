@@ -7,7 +7,7 @@ import { getDB } from "@/lib/database/db";
 import { loadMercadoPagoCredentials, isMercadoPagoConfigured } from "@/lib/payments/mercadoPagoCredentials";
 import { getMercadoPagoPaymentStatus } from "@/lib/payments/mercadoPagoProvider";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { captureException } from "@/lib/observability/sentry";
 import { rateLimit } from "@/lib/security/rateLimit";
@@ -199,13 +199,9 @@ export async function POST(req: Request) {
       console.error(`[webhook mercadopago] pedido #${orderId}: ATENÇÃO — pagamento confirmado com estoque insuficiente:`, result.stockShortages);
     }
 
-    if (!result.alreadyProcessed && result.deliveredItems.length > 0 && result.customerEmail) {
-      // Disparado sem await — SMTP lento não pode travar a resposta do
-      // webhook (o Mercado Pago reenvia se demorar demais pra responder).
-      sendOrderDeliveryEmail({ to: result.customerEmail, orderId, orderNumber: result.order?.order_number, items: result.deliveredItems }).catch(
-        (mailError) => console.error(`[webhook mercadopago] pedido #${orderId}: falha ao enviar e-mail de entrega —`, mailError)
-      );
-    }
+    // Disparado sem await — SMTP lento não pode travar a resposta do
+    // webhook (o Mercado Pago reenvia se demorar demais pra responder).
+    sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[webhook mercadopago] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
 
     return ok({ received: true });
   } catch (error) {

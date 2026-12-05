@@ -221,12 +221,19 @@ Nessa ordem, antes de considerar o deploy "pronto":
    TLS/rede com o Redis gerenciado — investigue antes de seguir.
 2. Login (Google, Discord, e-mail) — confirma OAuth redirect URIs batendo
    com o domínio real e que o banco está respondendo.
-3. Fluxo de checkout completo com o Mercado Pago **real** (não sandbox) —
+3. **Dados legais da aba Jurídico preenchidos** (`store_settings.legal_name`,
+   `document`, e especialmente `contact_email` — "E-mail de atendimento").
+   Sem isso: o checkout inteiro recusa com `STORE_LEGAL_INFO_MISSING` (já
+   existia antes) **e** o aviso de "pedido novo pago" pro admin
+   (`notifyAdmin`, item 2 das correções pré-lançamento) não consegue
+   enviar email — fica só na notificação do painel, com um log de aviso +
+   Sentry. Na prática, se o checkout funciona, esse campo já está ok.
+4. Fluxo de checkout completo com o Mercado Pago **real** (não sandbox) —
    confirma credenciais de pagamento e webhook.
-4. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
+5. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
    via `curl` com os headers certos) e confirme no log que
    `[internalScheduler]` rodou sem erro.
-5. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
+6. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
    no banco — deve bater com o número de tabelas multi-tenant (49 no
    schema desta sessão); confirma que a RLS realmente foi criada no banco
    de produção, não só no `DB_atual.sql`.

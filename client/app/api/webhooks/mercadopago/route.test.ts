@@ -36,6 +36,12 @@ const sendOrderDeliveryEmailMock = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/lib/mail/sendOrderDeliveryEmail", () => ({
   sendOrderDeliveryEmail: (args: unknown) => sendOrderDeliveryEmailMock(args),
 }));
+vi.mock("@/lib/mail/sendOrderConfirmedEmail", () => ({
+  sendOrderConfirmedEmail: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/notifications/notifyAdmin", () => ({
+  notifyAdmin: vi.fn().mockResolvedValue(undefined),
+}));
 
 // Sem isso os testes competiriam pelo mesmo Map em memória do rate limiter
 // de verdade (chave "unknown", já que a Request de teste não tem

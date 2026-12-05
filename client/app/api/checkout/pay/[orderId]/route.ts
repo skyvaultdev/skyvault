@@ -7,7 +7,7 @@ import { requireCustomer } from "@/lib/auth/customer";
 import { getPaymentProvider, PaymentNotConfiguredError } from "@/lib/payments";
 import type { PaymentMethod } from "@/lib/payments/PaymentProvider";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { rateLimit } from "@/lib/security/rateLimit";
 
@@ -138,13 +138,9 @@ export async function POST(req: Request, { params }: Params) {
         if (result.stockShortages.length > 0) {
           console.error(`[checkout/pay] pedido #${orderId}: ATENÇÃO — pagamento confirmado com estoque insuficiente:`, result.stockShortages);
         }
-        if (!result.alreadyProcessed && result.deliveredItems.length > 0 && result.customerEmail) {
-          // Disparado sem await — SMTP lento não pode travar a resposta ao
-          // cliente, que já pagou e está esperando a confirmação na tela.
-          sendOrderDeliveryEmail({ to: result.customerEmail, orderId, orderNumber: result.order?.order_number, items: result.deliveredItems }).catch(
-            (mailError) => console.error(`[checkout/pay] pedido #${orderId}: falha ao enviar e-mail de entrega —`, mailError)
-          );
-        }
+        // Disparado sem await — SMTP lento não pode travar a resposta ao
+        // cliente, que já pagou e está esperando a confirmação na tela.
+        sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[checkout/pay] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
       } catch (deliveryError) {
         // O cartão JÁ foi cobrado com sucesso nesse ponto — confirmOrderPayment
         // deu rollback (pedido continua pending_payment), mas devolver um erro

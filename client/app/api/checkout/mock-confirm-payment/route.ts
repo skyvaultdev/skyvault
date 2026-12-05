@@ -4,7 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { config } from "@/config/configuration";
 
@@ -57,16 +57,9 @@ export async function POST(req: Request) {
       return fail("DELIVERY_FAILED", 500);
     }
 
-    if (!result.alreadyProcessed && result.deliveredItems.length > 0 && result.customerEmail) {
-      // Disparado sem await — mesmo padrão dos outros 3 pontos que chamam
-      // confirmOrderPayment, pra SMTP lento nunca travar a resposta.
-      sendOrderDeliveryEmail({
-        to: result.customerEmail,
-        orderId: orderIdNum,
-        orderNumber: result.order?.order_number,
-        items: result.deliveredItems,
-      }).catch((mailError) => console.error("Falha ao enviar e-mail de entrega:", mailError));
-    }
+    // Disparado sem await — mesmo padrão dos outros pontos que chamam
+    // confirmOrderPayment, pra SMTP lento nunca travar a resposta.
+    sendPostPaymentEmails(result, orderIdNum).catch((err) => console.error(`[mock-confirm-payment] pedido #${orderIdNum}: falha nos emails pós-pagamento —`, err));
 
     return ok({ order: result.order, deliveredItems: result.deliveredItems });
   } catch (error) {

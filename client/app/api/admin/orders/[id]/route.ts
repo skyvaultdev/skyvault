@@ -13,7 +13,7 @@ import { cancelResellerCommissionsForOrder } from "@/lib/resellers/creditCommiss
 import { createNotification } from "@/lib/notifications/createNotification";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { refundMercadoPagoPayment } from "@/lib/payments/mercadoPagoProvider";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { ensureTeamTables, logTeamAction } from "@/lib/team/team";
@@ -576,13 +576,11 @@ export async function PATCH(req: Request, { params }: Params) {
           return fail("MANUAL_CONFIRM_FAILED", 500);
         }
 
-        const emailSent = !!(result.customerEmail && result.deliveredItems.length > 0);
+        const emailSent = !result.alreadyProcessed && !!result.customerEmail;
         if (emailSent) {
           // Disparado sem await, mesmo padrão dos outros pontos que chamam
           // confirmOrderPayment (webhook, pay, check-payment, mock-confirm).
-          sendOrderDeliveryEmail({
-            to: result.customerEmail!, orderId, orderNumber: result.order?.order_number, items: result.deliveredItems,
-          }).catch((mailError) => console.error(`Falha ao enviar e-mail de entrega (pedido #${orderId}):`, mailError));
+          sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[admin.manual_confirm] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
         }
 
         await logTeamAction(db, staffEmail ?? "desconhecido", "order.manual_confirm_payment", `pedido #${orderId}`, { reason });

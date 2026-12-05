@@ -5,7 +5,7 @@ import { getDB } from "@/lib/database/db";
 import { requireCustomer } from "@/lib/auth/customer";
 import { getMercadoPagoPaymentStatus } from "@/lib/payments/mercadoPagoProvider";
 import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
-import { sendOrderDeliveryEmail } from "@/lib/mail/sendOrderDeliveryEmail";
+import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { rateLimit } from "@/lib/security/rateLimit";
 
@@ -91,14 +91,10 @@ export async function POST(_req: Request, { params }: Params) {
     if (result.stockShortages.length > 0) {
       console.error(`[check-payment] pedido #${orderId}: ATENÇÃO — pagamento confirmado com estoque insuficiente:`, result.stockShortages);
     }
-    if (!result.alreadyProcessed && result.deliveredItems.length > 0 && result.customerEmail) {
-      // Disparado sem await — essa rota é chamada por polling a cada 4s;
-      // esperar o SMTP aqui travaria a resposta e, no limite, a própria
-      // tela de espera do cliente.
-      sendOrderDeliveryEmail({ to: result.customerEmail, orderId, orderNumber: result.order?.order_number, items: result.deliveredItems }).catch(
-        (mailError) => console.error("Falha ao enviar e-mail de entrega:", mailError)
-      );
-    }
+    // Disparado sem await — essa rota é chamada por polling a cada 4s;
+    // esperar o SMTP aqui travaria a resposta e, no limite, a própria
+    // tela de espera do cliente.
+    sendPostPaymentEmails(result, orderId).catch((err) => console.error(`[check-payment] pedido #${orderId}: falha nos emails pós-pagamento —`, err));
 
     return NextResponse.json({ data: { status: result.order.status } });
   } catch (deliveryError) {

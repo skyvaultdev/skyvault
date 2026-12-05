@@ -16,7 +16,15 @@ type MelhorEnvioStatus = {
   hasAccessToken: boolean;
   sandbox: boolean;
   configured: boolean;
+  tokenExpiresAt: string | null;
+  tokenInvalidSince: string | null;
 };
+
+const EXPIRY_WARNING_DAYS = 15;
+
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
 
 type Props = {
   canManageCredentials: boolean;
@@ -203,10 +211,30 @@ export default function ShippingCarriersPanel({ canManageCredentials }: Props) {
         <form className="meCredentialsForm" onSubmit={saveMeCredentials}>
           <strong>Melhor Envio · sua conta</strong>
           {meStatus && (
-            <div className={`meStatusBadge ${meStatus.configured ? "ok" : "pending"}`}>
-              {meStatus.configured ? "Configurado" : "Sem token cadastrado"}
+            <div className={`meStatusBadge ${meStatus.tokenInvalidSince ? "error" : meStatus.configured ? "ok" : "pending"}`}>
+              {meStatus.tokenInvalidSince ? "Token recusado" : meStatus.configured ? "Configurado" : "Sem token cadastrado"}
             </div>
           )}
+          {meStatus?.tokenInvalidSince && (
+            <p className="meTokenAlert" role="alert">
+              O Melhor Envio recusou o token em {formatDateTime(meStatus.tokenInvalidSince)}. Desde então o checkout
+              oferece só uma opção <strong>&quot;Frete padrão&quot;</strong> com preço e prazo da tabela fixa (por peso),
+              que pode não bater com o preço real da etiqueta. Gere um token novo no Melhor Envio e salve abaixo — o aviso
+              some quando o novo token for salvo.
+            </p>
+          )}
+          {meStatus?.tokenExpiresAt && !meStatus.tokenInvalidSince && (() => {
+            const daysLeft = Math.ceil((new Date(meStatus.tokenExpiresAt).getTime() - Date.now()) / 86_400_000);
+            if (daysLeft <= 0) {
+              return <p className="meTokenAlert" role="alert">O token expirou em {formatDateTime(meStatus.tokenExpiresAt)}. Gere um novo no Melhor Envio.</p>;
+            }
+            return (
+              <p className={daysLeft <= EXPIRY_WARNING_DAYS ? "meTokenAlert" : "helperText"}>
+                Token válido até {formatDateTime(meStatus.tokenExpiresAt)}
+                {daysLeft <= EXPIRY_WARNING_DAYS ? ` — faltam ${daysLeft} dia(s). Gere um novo antes disso para o checkout não cair no "Frete padrão" da tabela fixa.` : "."}
+              </p>
+            );
+          })()}
           <label>
             Token de acesso {meStatus?.hasAccessToken && <span className="meConfiguredTag">já configurado</span>}
             <input

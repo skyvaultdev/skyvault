@@ -16,7 +16,9 @@ const TYPE_LABELS: Record<string, string> = {
   new_paid_order: "Pedido pago",
   overselling_refunded: "Cancelado por falta de estoque",
   overselling_refund_failed: "Reembolso automático falhou",
-  shipping_token_invalid: "Token do Melhor Envio inválido",
+  shipping_token_invalid: "Token do Melhor Envio recusado",
+  shipping_provider_unavailable: "Melhor Envio indisponível",
+  shipping_token_expiring: "Token do Melhor Envio expirando",
 };
 
 export default function AdminNotificationsPanel() {

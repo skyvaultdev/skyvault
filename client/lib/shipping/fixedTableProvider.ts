@@ -24,6 +24,30 @@ function basePriceForWeight(totalGrams: number): number {
   return last.price + extraKg * PER_KG_ABOVE_MAX;
 }
 
+export const STANDARD_SHIPPING_CARRIER_NAME = "Frete padrão";
+export const STANDARD_SHIPPING_SERVICE_NAME = "Padrão";
+
+// Usado quando o Melhor Envio falha (correção 5): uma ÚNICA opção "Frete
+// padrão" com o preço/prazo da tabela fixa — repetir o nome de cada
+// transportadora (PAC, SEDEX...) com o mesmo preço e prazo induziria o
+// cliente a achar que está escolhendo SEDEX pelo preço da tabela.
+// carrierId null: o envio fica sem transportadora até o staff escolher
+// (mesmo caso do carrier sintético da tabela fixa sem cadastro).
+export class StandardFixedShippingProvider implements ShippingProvider {
+  async quote(req: QuoteRequest): Promise<ShippingQuote[]> {
+    const totalGrams = req.packages.reduce((sum, p) => sum + p.weightGrams * p.quantity, 0) || 1;
+    return [
+      {
+        carrierId: null,
+        carrierName: STANDARD_SHIPPING_CARRIER_NAME,
+        serviceName: STANDARD_SHIPPING_SERVICE_NAME,
+        price: await applyShippingMarkup(basePriceForWeight(totalGrams)),
+        etaDays: STANDARD_ETA_DAYS,
+      },
+    ];
+  }
+}
+
 export class FixedTableShippingProvider implements ShippingProvider {
   async quote(req: QuoteRequest): Promise<ShippingQuote[]> {
     const db = getDB();

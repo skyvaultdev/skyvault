@@ -97,6 +97,24 @@ describe("lib/cron/internalScheduler — item e (disparo sem agendador nativo)",
     });
   });
 
+  it("shipping-token-expiry dispara a cada 6h", async () => {
+    vi.stubEnv("INTERNAL_CRON_ENABLED", "true");
+    vi.stubEnv("CRON_SECRET", "segredo-cron");
+    vi.stubEnv("INTERNAL_ORCHESTRATOR_TOKEN", "segredo-orchestrator");
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const { startInternalCronScheduler } = await import("./internalScheduler");
+    startInternalCronScheduler();
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+
+    expect(callsByPath(fetchSpy)["/api/internal/cron/shipping-token-expiry"]).toBe(1);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/internal/cron/shipping-token-expiry"),
+      expect.objectContaining({ headers: { "x-cron-secret": "segredo-cron", "x-internal-orchestrator": "segredo-orchestrator" } })
+    );
+  });
+
   it("oversell-refunds dispara a cada 10 minutos (não espera 1h)", async () => {
     vi.stubEnv("INTERNAL_CRON_ENABLED", "true");
     vi.stubEnv("CRON_SECRET", "segredo-cron");

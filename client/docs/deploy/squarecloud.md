@@ -195,7 +195,7 @@ Node, mas não testado aqui de ponta a ponta).
 
 ## Crons
 
-Três rotinas, todas `POST` com os headers `x-cron-secret` e
+Quatro rotinas, todas `POST` com os headers `x-cron-secret` e
 `x-internal-orchestrator`:
 
 | Rota | Frequência | O que faz |
@@ -203,6 +203,7 @@ Três rotinas, todas `POST` com os headers `x-cron-secret` e
 | `/api/internal/cron/expire-orders` | a cada 1h | expira pedidos `pending_payment` velhos |
 | `/api/internal/cron/abandoned-cart-email` | a cada 1h | email de carrinho abandonado |
 | `/api/internal/cron/oversell-refunds` | **a cada 10 min** | retoma o reembolso automático de overselling que ficou preso |
+| `/api/internal/cron/shipping-token-expiry` | a cada 6h | email ao `contact_email` quando o token do Melhor Envio estiver a 15 e a 3 dias de expirar (uma vez cada) |
 
 **Por que `oversell-refunds` existe e por que a cada 10 min.** Quando um
 pedido é pago mas falta estoque, ele fica com
@@ -221,11 +222,12 @@ Duas opções pra disparar essas rotas sem agendador nativo na plataforma:
   roda dentro do próprio processo, chama as rotas via loopback com os
   headers certos. Mais simples: nada além de uma env var. Único
   contêiner, então não duplica disparo.
-  O scheduler interno já roda as três nas frequências da tabela acima.
+  O scheduler interno já roda as quatro nas frequências da tabela acima.
 - **Agendador externo** — ex: um workflow do GitHub Actions com
   `on: schedule:` fazendo `curl -X POST https://seu-dominio/api/internal/cron/expire-orders -H "x-cron-secret: ..." -H "x-internal-orchestrator: ..."`.
-  Nesse caso, agende `oversell-refunds` com `cron: "*/10 * * * *"` e as
-  outras duas com `cron: "0 * * * *"` (o GitHub pode atrasar disparos de
+  Nesse caso, agende `oversell-refunds` com `cron: "*/10 * * * *"`,
+  `shipping-token-expiry` com `cron: "0 */6 * * *"` e as outras duas com
+  `cron: "0 * * * *"` (o GitHub pode atrasar disparos de
   `schedule` em alguns minutos — aceitável aqui). Exemplo de crontab:
   `*/10 * * * * curl -s -X POST https://seu-dominio/api/internal/cron/oversell-refunds -H "x-cron-secret: ..." -H "x-internal-orchestrator: ..."`.
   Mais resiliente a reinício do container (não depende do processo estar

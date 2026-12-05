@@ -10,7 +10,7 @@ export default function proxy(req: NextRequest) {
 
   // Item B2: camada extra pra /api/internal/** ANTES do handler da rota —
   // as rotas lá dentro (sync-user, cron/expire-orders, cron/abandoned-
-  // cart-email, cron/oversell-refunds) já exigem este mesmo header (item 8, verifyInternalOrchestratorHeader),
+  // cart-email, cron/oversell-refunds, cron/shipping-token-expiry) já exigem este mesmo header (item 8, verifyInternalOrchestratorHeader),
   // então nenhum chamador existente precisa mudar nada; isso só adianta a
   // recusa pra antes mesmo de abrir conexão com o banco. 404 (não 401/403)
   // pra não confirmar que a rota existe pra quem não manda o header certo.

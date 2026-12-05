@@ -9,7 +9,9 @@ export type AdminNotificationType =
   | "new_paid_order"
   | "overselling_refunded"
   | "overselling_refund_failed"
-  | "shipping_token_invalid";
+  | "shipping_token_invalid"
+  | "shipping_provider_unavailable"
+  | "shipping_token_expiring";
 
 // Aviso operacional pro dono/staff (não pro cliente) — usado hoje pelos
 // itens 2 (pedido novo pago), 3 (reembolso automático de overselling

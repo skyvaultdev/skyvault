@@ -122,6 +122,22 @@
   color: #f0b429;
 }
 
+.meStatusBadge.error {
+  background: rgba(255, 80, 80, 0.15);
+  color: #ff8a8a;
+}
+
+.meTokenAlert {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  background: rgba(255, 80, 80, 0.1);
+  border: 1px solid rgba(255, 80, 80, 0.35);
+  color: #ffb3b3;
+}
+
 .meConfiguredTag {
   color: #6bffb0;
   font-weight: 400;

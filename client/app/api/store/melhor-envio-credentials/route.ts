@@ -3,7 +3,9 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
-import { encryptToken } from "@/lib/security/tokenCrypto";
+import { encryptToken, decryptToken } from "@/lib/security/tokenCrypto";
+import { readTokenExpiry } from "@/lib/shipping/melhorEnvioCredentials";
+import { getShippingTokenInvalidSince } from "@/lib/shipping/shippingAlerts";
 
 // Token é do dono da loja — só ele configura (gated por shipping.credentials,
 // owner only). Quem só tem shipping.manage (admin) consegue ligar/desligar
@@ -17,10 +19,24 @@ export async function GET() {
     const result = await db.query(`SELECT * FROM melhor_envio_credentials ORDER BY id DESC LIMIT 1`);
     const row = result.rows[0];
 
+    // Nunca devolve o token — só a data de expiração lida dele (quando é
+    // JWT) e se o último uso foi recusado (aviso no painel, correção 5).
+    let tokenExpiresAt: string | null = null;
+    if (row?.access_token_encrypted) {
+      try {
+        tokenExpiresAt = readTokenExpiry(decryptToken(row.access_token_encrypted))?.toISOString() ?? null;
+      } catch {
+        tokenExpiresAt = null; // ilegível — a cotação detecta e alerta
+      }
+    }
+    const invalidSince = row?.access_token_encrypted ? await getShippingTokenInvalidSince() : null;
+
     return ok({
       hasAccessToken: !!row?.access_token_encrypted,
       sandbox: row?.sandbox !== false,
       configured: !!row?.access_token_encrypted,
+      tokenExpiresAt,
+      tokenInvalidSince: invalidSince?.toISOString() ?? null,
     });
   } catch (error) {
     console.error("Erro ao buscar credenciais do Melhor Envio:", error);

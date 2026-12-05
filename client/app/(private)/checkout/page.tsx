@@ -159,6 +159,8 @@ function getOrderIdFromUrl(): number | null {
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
+const SHIPPING_UPDATED_MESSAGE = "O valor do frete foi atualizado. Escolha a opção de entrega novamente.";
+
 export default function CheckoutPage() {
   const modal = useModal();
   const [stage, setStage] = useState<CheckoutStage>("loading");
@@ -599,7 +601,11 @@ export default function CheckoutPage() {
     }
   }
 
-  async function handleQuoteShipping() {
+  // afterMismatch: o pedido foi recusado porque o frete mudou desde a
+  // cotação (SHIPPING_QUOTE_MISMATCH — ex.: o Melhor Envio voltou depois de
+  // um período no "Frete padrão"). Recalcula sozinho, mas NÃO pré-seleciona
+  // nenhuma opção: o preço pode ter mudado e o cliente escolhe de novo.
+  async function handleQuoteShipping(options?: { afterMismatch?: boolean }) {
     setQuoting(true);
     setErrorMessage("");
     setQuotes([]);
@@ -619,7 +625,11 @@ export default function CheckoutPage() {
       }
 
       setQuotes(json.data);
-      setSelectedQuoteIndex(0);
+      if (options?.afterMismatch) {
+        setErrorMessage(SHIPPING_UPDATED_MESSAGE);
+      } else {
+        setSelectedQuoteIndex(0);
+      }
     } finally {
       setQuoting(false);
     }
@@ -691,7 +701,8 @@ export default function CheckoutPage() {
         } else if (json.error === "MISSING_SHIPPING_ADDRESS" || json.error === "MISSING_SHIPPING_QUOTE") {
           setErrorMessage("Preencha o endereço e escolha uma opção de frete.");
         } else if (json.error === "SHIPPING_QUOTE_MISMATCH") {
-          setErrorMessage("O valor do frete mudou ou a opção escolhida não está mais disponível. Calcule o frete de novo e escolha outra vez.");
+          setErrorMessage(SHIPPING_UPDATED_MESSAGE);
+          void handleQuoteShipping({ afterMismatch: true });
         } else if (json.error === "SHIPPING_ORIGIN_NOT_CONFIGURED" || json.error === "SHIPPING_QUOTE_ERROR") {
           setErrorMessage("Não foi possível confirmar o frete agora. Tente novamente em instantes.");
         } else if (json.error === "EMPTY_CART") {
@@ -1289,7 +1300,7 @@ export default function CheckoutPage() {
 
           <button
             className="checkoutBtnSecondary"
-            onClick={handleQuoteShipping}
+            onClick={() => handleQuoteShipping()}
             disabled={!isAddressComplete() || quoting}
           >
             {quoting ? "Calculando..." : "Calcular frete"}

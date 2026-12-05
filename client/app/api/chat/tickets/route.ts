@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { getDB } from "@/lib/database/db";
 import { requireCustomer } from "@/lib/auth/customer";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Verifica se já existe um ticket (aberto OU encerrado) pra esse pedido —
 // usado pra carregar o chat automaticamente ao abrir o pedido em vez de
@@ -43,7 +44,9 @@ export async function POST(req: Request) {
   const { userId, denied } = await requireCustomer();
   if (denied) return denied;
 
-  const body = await req.json().catch(() => ({}));
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const orderId = Number(body?.orderId);
   if (!orderId) return NextResponse.json({ error: "INVALID_ORDER_ID" }, { status: 400 });
 

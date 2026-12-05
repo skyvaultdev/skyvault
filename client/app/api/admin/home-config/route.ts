@@ -5,6 +5,7 @@ import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { loadHomeConfig, ensureHomeConfigColumn } from "@/lib/home/loadHomeConfig";
 import { sanitizeConfig } from "@/lib/home/config";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function GET() {
   try {
@@ -22,7 +23,9 @@ export async function PUT(req: Request) {
     const { denied } = await requirePermission("store.customize");
     if (denied) return denied;
 
-    const config = sanitizeConfig(await req.json());
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const config = sanitizeConfig(bodyResult.body);
     if (!config) return fail("INVALID_CONFIG", 400);
 
     await ensureHomeConfigColumn();

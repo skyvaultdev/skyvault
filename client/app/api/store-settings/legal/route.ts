@@ -4,6 +4,7 @@ import { fail, ok } from "@/lib/api/response";
 import { getDB } from "@/lib/database/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { normalizeDocument, validateDocument } from "@/lib/legal/documentValidation";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Separada de /api/store-settings (que é pública) — aqui ficam os dados
 // legais completos, incluindo os 3 textos de política grandes, só pra
@@ -35,7 +36,9 @@ export async function POST(req: Request) {
     const { denied } = await requirePermission("store.customize");
     if (denied) return denied;
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
 
     const legalName = String(body.legalName ?? "").trim();
     const address = String(body.address ?? "").trim();

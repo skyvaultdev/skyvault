@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { encryptToken, decryptToken } from "@/lib/security/tokenCrypto";
 import { readTokenExpiry } from "@/lib/shipping/melhorEnvioCredentials";
 import { getShippingTokenInvalidSince } from "@/lib/shipping/shippingAlerts";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Token é do dono da loja — só ele configura (gated por shipping.credentials,
 // owner only). Quem só tem shipping.manage (admin) consegue ligar/desligar
@@ -50,7 +51,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
 
     const db = getDB();
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
 
     const accessTokenRaw = String(body.accessToken ?? "").trim();
     const sandbox = body.sandbox !== false;

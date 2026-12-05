@@ -12,6 +12,7 @@ import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { captureException } from "@/lib/observability/sentry";
 import { rateLimit } from "@/lib/security/rateLimit";
 import { ensureOrderAttentionColumn } from "@/lib/orders/deliverySnapshot";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Formato de assinatura documentado pelo Mercado Pago: header `x-signature`
 // no formato "ts=<epoch>,v1=<hash>", hash = HMAC-SHA256 de
@@ -104,7 +105,9 @@ export async function POST(req: Request) {
     // corpo perdia as notificações em query string silenciosamente — elas
     // caíam como "ausente" e nunca confirmavam o pagamento sozinhas
     // (o polling ativo do cliente que salvava).
-    const body = await req.json().catch(() => ({}));
+    const bodyResult = await readJsonBody(req, { allowEmpty: true });
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const url = new URL(req.url);
     const dataId = String(
       body?.data?.id ?? url.searchParams.get("data.id") ?? url.searchParams.get("id") ?? ""

@@ -18,6 +18,8 @@ import { refundMercadoPagoPayment } from "@/lib/payments/mercadoPagoProvider";
 import { orderRefundIdempotencyKey } from "@/lib/payments/refundIdempotency";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { ensureTeamTables, logTeamAction } from "@/lib/team/team";
+import { readJsonBody } from "@/lib/api/readJsonBody";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -288,6 +290,7 @@ async function sendOrderStatusEmail(order: OrderEmailContext, event: Notificatio
     return true;
   } catch (error) {
     console.error(`Erro ao enviar email de status (${event}) para pedido ${order.order_number || `#${order.id}`}:`, error);
+    reportMailFailure(error, { stage: "sendOrderStatusEmail", orderId: order.id, event });
     return false;
   }
 }
@@ -322,7 +325,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const orderId = Number(id);
     if (!orderId) return fail("INVALID_ORDER_ID", 400);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const db = getDB();
     await ensureStockMovementsTable();
     await ensureNotificationsTable();

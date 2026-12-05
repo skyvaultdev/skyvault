@@ -40,14 +40,24 @@ describe("POST /api/csp-report", () => {
     );
   });
 
-  it("não derruba a rota com um corpo que não é JSON válido", async () => {
+  // Correção 6: corpo inválido → 400 INVALID_JSON (readJsonBody), como
+  // toda rota de /api. Antes respondia 204 mas logava "null" e podia
+  // mandar uma violação "unknown:unknown" pro Sentry.
+  it.each([
+    ["não é JSON", "isso não é json"],
+    ["vazio", ""],
+  ])("corpo %s → 400 INVALID_JSON, sem log e sem Sentry", async (_label, body) => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("https://example.com/api/csp-report", {
       method: "POST",
       headers: { "Content-Type": "application/csp-report" },
-      body: "isso não é json",
+      body,
     });
     const res = await POST(req);
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, data: null, error: "INVALID_JSON" });
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(captureCspViolationMock).not.toHaveBeenCalled();
   });
 
   it("item C2: manda a violação pro Sentry (via captureCspViolation)", async () => {

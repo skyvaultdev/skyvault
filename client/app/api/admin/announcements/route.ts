@@ -5,6 +5,7 @@ import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
 import { createNotificationForAllCustomers } from "@/lib/notifications/createNotification";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Broadcast simples: uma notificação pra todo mundo em `users` (só
 // clientes — staff vive em `admin`, tabela separada). Sem agendamento nem
@@ -18,7 +19,9 @@ export async function POST(req: Request) {
     await ensureNotificationsTable();
     const db = getDB();
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const title = String(body.title ?? "").trim().slice(0, 200);
     const message = String(body.body ?? "").trim().slice(0, 1000);
     if (!title) return fail("MISSING_TITLE", 400);

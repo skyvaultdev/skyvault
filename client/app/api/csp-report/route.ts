@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { captureCspViolation } from "@/lib/observability/sentry";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Endpoint de report-uri da CSP (ver next.config.ts, item 7 do plano de
 // segurança) — nunca bloqueia nada por si só (depende do modo da CSP em
@@ -21,7 +22,12 @@ import { rateLimit } from "@/lib/security/rateLimit";
 // suprimido pelo rate limit — só o Sentry é que fica mais seletivo.
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => null);
+    // Navegador manda Content-Type application/csp-report (ou
+    // application/reports+json) — readJsonBody lê o texto independente do
+    // tipo. Corpo vazio/quebrado = 400 sem log nem Sentry.
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const report = body?.["csp-report"] ?? body;
     console.warn("[csp-report]", JSON.stringify(report));
 

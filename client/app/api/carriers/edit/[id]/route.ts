@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -20,7 +21,9 @@ export async function PATCH(req: Request, { params }: Params) {
     if (current.rows.length === 0) return fail("NOT_FOUND", 404);
     const row = current.rows[0];
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const name = body.name !== undefined ? String(body.name).trim() : row.name;
     const serviceCode = body.serviceCode !== undefined ? String(body.serviceCode).trim() || null : row.service_code;
     const active = body.active !== undefined ? Boolean(body.active) : row.active;

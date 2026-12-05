@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -43,7 +44,9 @@ export async function POST(req: Request, { params }: Params) {
     const resellerId = Number(id);
     if (!resellerId) return fail("INVALID_RESELLER_ID", 400);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const productId = Number(body.productId);
     const commissionPercent = Number(body.commissionPercent);
     if (!productId) return fail("INVALID_PRODUCT_ID", 400);

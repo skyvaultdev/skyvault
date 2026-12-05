@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { generateTotpSecret, buildTotpUri, verifyTotpStep } from "@/lib/auth/totp";
 import { config } from "@/config/configuration";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Qualquer staff com acesso ao dashboard pode ligar 2FA pra PRÓPRIA conta
 // — não é forçado, e não depende de team.manage (senão admin/editor nunca
@@ -48,7 +49,9 @@ export async function POST(req: Request) {
     return fail("TOO_MANY_REQUESTS", 429, { "Retry-After": "300" });
   }
 
-  const body = await req.json().catch(() => ({}));
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const code = String(body.code ?? "");
 
   const db = getDB();

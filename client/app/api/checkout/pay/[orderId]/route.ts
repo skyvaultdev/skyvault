@@ -10,6 +10,7 @@ import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
 import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ orderId: string }> };
 
@@ -41,7 +42,9 @@ export async function POST(req: Request, { params }: Params) {
       return fail("ORDER_NOT_PAYABLE", 409);
     }
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const method = body.method as PaymentMethod;
     if (!VALID_METHODS.includes(method)) return fail("INVALID_METHOD", 400);
 

@@ -3,6 +3,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { verifyJWTForStore } from "@/lib/jwt/storeAware";
 import { cookies } from "next/headers";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 
 export async function GET(req: NextRequest) {
@@ -77,7 +78,9 @@ export async function PUT(req: NextRequest) {
     if (userRows.length === 0) return fail("USER_NOT_FOUND", 404);
     const userId = userRows[0].id;
 
-    var body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var body = bodyResult.body;
     var product_id = Number(body.product_id);
     var variation_id = body.variation_id != null ? Number(body.variation_id) : null;
     var quantityToAdd = Number(body.quantity ?? 1);
@@ -153,7 +156,9 @@ export async function POST(req: NextRequest) {
     if (userRows.length === 0) return fail("USER_NOT_FOUND", 404);
     const userId = userRows[0].id;
 
-    var { cart_item_id, quantity } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var { cart_item_id, quantity } = bodyResult.body;
     if (!cart_item_id) return fail("MISSING_ITEM_ID", 400);
 
     if (quantity <= 0) {

@@ -3,6 +3,7 @@
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { ensurePromotionSettingsSchema } from "@/lib/pricing/promotionSettings";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type TierInput = { minSubtotal: number; percent: number };
 
@@ -46,7 +47,9 @@ export async function POST(req: Request) {
     const { denied } = await requirePermission("store.customize");
     if (denied) return denied;
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const discountTiers = sanitizeTiers(body.discountTiers);
     if (discountTiers === null) return fail("INVALID_DISCOUNT_TIERS", 400);
 

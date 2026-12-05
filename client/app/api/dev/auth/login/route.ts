@@ -6,10 +6,13 @@ import { fail } from "@/lib/api/response";
 import { verifyPassword } from "@/lib/security/password";
 import { signDevJWT } from "@/lib/devAuth/jwt";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
   try {
-    const { email, password } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { email, password } = bodyResult.body;
     if (!email || !password) return fail("MISSING_CREDENTIALS", 400);
 
     if (!(await rateLimit(`dev-login:${String(email).toLowerCase()}`, 8, 10 * 60_000))) {

@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { canManagePosition, cleanPermissions, diffList, ensureTeamTables, logTeamAction } from "@/lib/team/team";
 import { requireTeamActor } from "@/lib/team/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -22,7 +23,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const role = cur.rows[0];
     if (!canManagePosition(actor, Number(role.position))) return fail("ROLE_ABOVE_YOUR_LEVEL", 403);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const name = body.name !== undefined ? String(body.name).trim().slice(0, 32) : role.name;
     const color = body.color !== undefined && HEX.test(String(body.color)) ? String(body.color) : null;
     const position = body.position !== undefined ? Math.round(Number(body.position)) : Number(role.position);

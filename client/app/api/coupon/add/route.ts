@@ -4,6 +4,7 @@ import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { ensureCouponsSchema } from "@/lib/coupons/ensureCouponsSchema";
 import { ensureTeamTables, logTeamAction } from "@/lib/team/team";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
   try {
@@ -12,7 +13,9 @@ export async function POST(req: Request) {
     await ensureTeamTables();
 
     const db = await ensureCouponsSchema();
-    var body = (await req.json()) as {
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var body = bodyResult.body as {
       code?: string;
       percentOff?: number;
       usageLimit?: number;

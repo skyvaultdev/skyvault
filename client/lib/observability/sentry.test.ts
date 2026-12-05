@@ -41,6 +41,22 @@ describe("lib/observability/sentry — desabilitado sem SENTRY_DSN", () => {
     expect(sentryCaptureException).toHaveBeenCalledWith(error, { extra: { orderId: 123, stage: "webhook" } });
     vi.doUnmock("@sentry/nextjs");
   });
+
+  // Correção 6: todo evento leva environment = NODE_ENV — `next dev` →
+  // "development", `next start` (Square Cloud: START=npm run start) →
+  // "production". É o único Sentry.init do projeto (só servidor).
+  it.each(["development", "production"])("init manda environment=%s vindo do NODE_ENV", async (env) => {
+    vi.stubEnv("SENTRY_DSN", "https://teste@sentry.example/1");
+    vi.stubEnv("NODE_ENV", env);
+    const sentryInit = vi.fn();
+    vi.doMock("@sentry/nextjs", () => ({ init: sentryInit, captureException: vi.fn() }));
+
+    const { initSentry } = await import("./sentry");
+    initSentry();
+
+    expect(sentryInit).toHaveBeenCalledWith(expect.objectContaining({ environment: env }));
+    vi.doUnmock("@sentry/nextjs");
+  });
 });
 
 describe("lib/observability/sentry — captureCspViolation (item C2)", () => {

@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { getShippingProvider } from "@/lib/shipping";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -22,7 +23,9 @@ export async function POST(req: Request, { params }: Params) {
     const { id } = await params;
     const isNumeric = /^\d+$/.test(id);
 
-    const { cep, variationId } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { cep, variationId } = bodyResult.body;
     const cepDigits = String(cep ?? "").replace(/\D/g, "");
     if (cepDigits.length !== 8) return fail("INVALID_CEP", 400);
 

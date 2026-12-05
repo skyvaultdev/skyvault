@@ -7,6 +7,7 @@ import { confirmOrderPayment } from "@/lib/payments/confirmOrderPayment";
 import { sendPostPaymentEmails } from "@/lib/payments/sendPostPaymentEmails";
 import { logDeliveryFailure } from "@/lib/payments/deliveryFailures";
 import { config } from "@/config/configuration";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Endpoint de teste — simula o webhook que o Mercado Pago mandaria quando
 // um Pix/boleto pendente é pago (cartão já confirma na hora, em
@@ -27,7 +28,9 @@ export async function POST(req: Request) {
     const { userId, denied } = await requireCustomer();
     if (denied) return denied;
 
-    const { orderId } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { orderId } = bodyResult.body;
     const orderIdNum = Number(orderId);
     if (!orderIdNum) return fail("INVALID_ORDER_ID", 400);
 

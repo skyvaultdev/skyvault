@@ -3,6 +3,7 @@
 import { getDB, withTransaction } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireCustomer } from "@/lib/auth/customer";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -20,7 +21,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const notificationId = Number(id);
     if (!notificationId) return fail("INVALID_NOTIFICATION_ID", 400);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const action = String(body.action ?? "read");
     if (!["read", "accept_reseller_invite", "decline_reseller_invite"].includes(action)) {
       return fail("INVALID_ACTION", 400);

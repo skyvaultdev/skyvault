@@ -1,6 +1,7 @@
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph } from "@/lib/mail/emailTemplate";
 import { config } from "@/config/configuration";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 // Disparado só no PRIMEIRO cadastro (ver os 3 callbacks de login —
 // google/discord/email — que checam se o INSERT em users realmente
@@ -41,7 +42,8 @@ export async function sendWelcomeEmail(params: { to: string; name?: string | nul
     });
     return true;
   } catch (error) {
-    console.error(`Erro ao enviar email de boas-vindas para ${params.to}:`, error);
+    console.error("Erro ao enviar email de boas-vindas:", error);
+    reportMailFailure(error, { stage: "sendWelcomeEmail" });
     return false;
   }
 }

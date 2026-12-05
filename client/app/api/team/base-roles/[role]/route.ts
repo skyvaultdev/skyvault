@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { BASE_POSITIONS, cleanPermissions, defaultBasePermissions, diffList, ensureTeamTables, getBasePermissions, logTeamAction } from "@/lib/team/team";
 import { requireTeamActor } from "@/lib/team/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ role: string }> };
 
@@ -20,7 +21,9 @@ export async function PATCH(req: Request, { params }: Params) {
     if (role === "owner") return fail("OWNER_LOCKED", 403);
     if (BASE_POSITIONS[role] >= actor.position) return fail("ROLE_ABOVE_YOUR_LEVEL", 403);
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const db = getDB();
     const before = await getBasePermissions(role);
     const reset = body.reset === true;

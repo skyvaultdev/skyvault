@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { canManagePosition, cleanPermissions, ensureTeamTables, logTeamAction } from "@/lib/team/team";
 import { requireTeamActor } from "@/lib/team/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -13,7 +14,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
     await ensureTeamTables();
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const name = String(body.name ?? "").trim().slice(0, 32);
     const color = HEX.test(String(body.color ?? "")) ? String(body.color) : "#99aab5";
     const position = Math.round(Number(body.position));

@@ -254,13 +254,25 @@ Nessa ordem, antes de considerar o deploy "pronto":
    (`notifyAdmin`, item 2 das correções pré-lançamento) não consegue
    enviar email — fica só na notificação do painel, com um log de aviso +
    Sentry. Na prática, se o checkout funciona, esse campo já está ok.
-4. Fluxo de checkout completo com o Mercado Pago **real** (não sandbox) —
+4. **`contact_email` preenchido** — confira direto no banco, não só pelo
+   checkout: `SELECT contact_email <> '' AS contact_email_preenchido FROM
+   store_settings ORDER BY id DESC LIMIT 1;` (como superusuário — com
+   `app_user` a RLS exige `SET app.store_id` antes) tem que dar `true`. É o
+   endereço que recebe todos os avisos por email ao admin (pedido pago,
+   reembolso de overselling, token do Melhor Envio recusado/expirando).
+   Vazio = cada aviso gera um `console.warn` + evento no Sentry
+   (`stage: notifyAdmin.missingContactEmail`) e o email não sai.
+5. Fluxo de checkout completo com o Mercado Pago **real** (não sandbox) —
    confirma credenciais de pagamento e webhook.
-5. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
+6. Se `INTERNAL_CRON_ENABLED=true`: espere ~1h (ou dispare manualmente
    via `curl` com os headers certos) e confirme no log que
    `[internalScheduler]` rodou sem erro — inclusive
    `/api/internal/cron/oversell-refunds`, que roda a cada 10 min.
-6. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
+7. Sentry (se `SENTRY_DSN` configurado): o primeiro evento de produção
+   tem que aparecer com `environment: production` — vem de `NODE_ENV`
+   (`lib/observability/sentry.ts`); eventos do dev local aparecem como
+   `development`. Filtre por environment no Sentry pra não misturar.
+8. `SELECT COUNT(*) FROM pg_policies WHERE policyname = 'tenant_isolation';`
    no banco — deve bater com o número de tabelas multi-tenant (50 no
    `DB_atual.sql` atual, contando `admin_notifications`); confirma que a RLS realmente foi criada no banco
    de produção, não só no `DB_atual.sql`.

@@ -6,6 +6,7 @@ import { loadMemberContext } from "@/lib/team/team";
 import { config } from "@/config/configuration";
 import { runWithStore } from "@/lib/tenant/tenantContext";
 import { timingSafeEqualString, verifyInternalOrchestratorHeader } from "@/lib/security/internalRequest";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function POST(req: Request) {
   const body = await req.clone().json().catch(() => ({}));
@@ -22,7 +23,9 @@ async function handle(req: Request) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
 
-  var { email } = await req.json();
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  var { email } = bodyResult.body;
 
   const db = getDB();
   let role = "regular_citizen";

@@ -5,6 +5,7 @@ import { getDB } from "@/lib/database/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { verifyTotpStep } from "@/lib/auth/totp";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Exige o código atual pra desligar — sem isso, uma sessão comprometida
 // (cookie roubado) poderia desligar o 2FA silenciosamente sem precisar
@@ -17,7 +18,9 @@ export async function POST(req: Request) {
     return fail("TOO_MANY_REQUESTS", 429, { "Retry-After": "300" });
   }
 
-  const body = await req.json().catch(() => ({}));
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const code = String(body.code ?? "");
 
   const db = getDB();

@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requirePermission } from "@/lib/auth/guard";
 import { ensureTeamTables, logTeamAction } from "@/lib/team/team";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -15,7 +16,9 @@ export async function PATCH(req: Request, { params }: Params) {
 
     var { id } = await params;
     const db = getDB();
-    var body = (await req.json()) as {
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    var body = bodyResult.body as {
       code?: string;
       percentOff?: number;
       usageLimit?: number;

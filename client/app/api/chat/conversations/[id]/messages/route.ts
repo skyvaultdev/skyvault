@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getDB } from "@/lib/database/db";
 import { getSession } from "@/lib/jwt/session";
 import { encryptChatBody, decryptChatRows } from "@/lib/chat/messageCrypto";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -43,7 +44,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const conversationId = Number(id);
   if (!conversationId) return NextResponse.json({ error: "ID inválido." }, { status: 400 });
 
-  const body = await req.json();
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const text = String(body?.body ?? "").trim();
   if (!text) return NextResponse.json({ error: "Mensagem vazia." }, { status: 400 });
 

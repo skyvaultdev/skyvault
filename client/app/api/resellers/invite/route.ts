@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { generateUniqueReferralCode } from "@/lib/resellers/referralCode";
 import { createNotification } from "@/lib/notifications/createNotification";
 import { ensureNotificationsTable } from "@/lib/notifications/ensureNotificationsTable";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Revendedor não se candidata mais — o owner convida um cliente já
 // cadastrado (por email), e o convite aparece na aba de notificações dele
@@ -21,7 +22,9 @@ export async function POST(req: Request) {
     await ensureNotificationsTable();
     const db = getDB();
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const email = String(body.email ?? "").trim().toLowerCase();
     if (!email) return fail("INVALID_EMAIL", 400);
 

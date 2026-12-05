@@ -1,7 +1,7 @@
 import { getDB } from "@/lib/database/db";
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph, emailItemsList } from "@/lib/mail/emailTemplate";
-import { captureException } from "@/lib/observability/sentry";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 function money(value: number | string): string {
   return `R$ ${Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -60,7 +60,7 @@ export async function sendOversoldRefundEmail(params: { orderId: number; to: str
     return true;
   } catch (error) {
     console.error(`Erro ao enviar email de reembolso por falta de estoque (#${params.orderId}):`, error);
-    captureException(error, { stage: "sendOversoldRefundEmail", orderId: params.orderId });
+    reportMailFailure(error, { stage: "sendOversoldRefundEmail", orderId: params.orderId });
     return false;
   }
 }

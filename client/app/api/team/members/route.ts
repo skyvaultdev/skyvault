@@ -4,6 +4,7 @@ import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { BASE_POSITIONS, ensureTeamTables, logTeamAction, roleNames } from "@/lib/team/team";
 import { requireTeamActor } from "@/lib/team/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 // Adiciona um membro à equipe (a pessoa precisa já ter conta na loja).
 // Começa como "member" (sem permissões de base) e os cargos dão o acesso.
@@ -13,7 +14,9 @@ export async function POST(req: Request) {
     if (denied) return denied;
     await ensureTeamTables();
 
-    const body = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const body = bodyResult.body;
     const email = String(body.email ?? "").trim().toLowerCase();
     const baseRole = String(body.baseRole ?? "member");
     const roleIds: number[] = Array.isArray(body.roleIds) ? body.roleIds.map(Number).filter(Number.isInteger) : [];

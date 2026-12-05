@@ -2,6 +2,7 @@ import { getDB } from "@/lib/database/db";
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph, emailItemsList } from "@/lib/mail/emailTemplate";
 import { config } from "@/config/configuration";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 export type AbandonedCartEmailResult = {
   emailsSent: number;
@@ -83,6 +84,7 @@ export async function sendAbandonedCartEmails(
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[sendAbandonedCartEmails] falha ao enviar pro usuário #${userId}:`, message);
       failures.push({ userId, error: message });
+      reportMailFailure(error, { stage: "sendAbandonedCartEmails", userId });
     }
   }
 

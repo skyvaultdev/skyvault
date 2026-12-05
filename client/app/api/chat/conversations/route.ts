@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { getDB } from "@/lib/database/db";
 import { getSession } from "@/lib/jwt/session";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 export async function GET(req: Request) {
   const session = await getSession();
@@ -49,7 +50,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Sem permissão." }, { status: 403 });
   }
 
-  const body = await req.json();
+  const bodyResult = await readJsonBody(req);
+  if (!bodyResult.ok) return bodyResult.response;
+  const body = bodyResult.body;
   const email = String(body?.email ?? "").trim();
   if (!email) return NextResponse.json({ error: "Email inválido." }, { status: 400 });
 

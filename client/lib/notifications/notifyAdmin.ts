@@ -4,6 +4,7 @@ import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph } from "@/lib/mail/emailTemplate";
 import { captureException } from "@/lib/observability/sentry";
 import { ensureAdminNotificationsTable } from "@/lib/notifications/ensureAdminNotificationsTable";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 export type AdminNotificationType =
   | "new_paid_order"
@@ -74,7 +75,7 @@ export async function notifyAdmin(params: {
       });
     } catch (error) {
       console.error(`Erro ao enviar email de aviso admin (${params.type}):`, error);
-      captureException(error, { stage: "notifyAdmin.email", type: params.type });
+      reportMailFailure(error, { stage: "notifyAdmin.email", type: params.type });
     }
   }
 }

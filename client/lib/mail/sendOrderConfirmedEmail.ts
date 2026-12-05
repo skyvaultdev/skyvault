@@ -1,7 +1,7 @@
 import { getDB } from "@/lib/database/db";
 import { getMailTransporter } from "@/lib/mail/transporter";
 import { loadStoreBranding, buildBrandedEmailHtml, emailParagraph, emailItemsList } from "@/lib/mail/emailTemplate";
-import { captureException } from "@/lib/observability/sentry";
+import { reportMailFailure } from "@/lib/mail/reportMailFailure";
 
 function money(value: number | string): string {
   return `R$ ${Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -87,7 +87,7 @@ export async function sendOrderConfirmedEmail(params: { orderId: number; to: str
     return true;
   } catch (error) {
     console.error(`Erro ao enviar email de pedido confirmado (#${params.orderId}):`, error);
-    captureException(error, { stage: "sendOrderConfirmedEmail", orderId: params.orderId });
+    reportMailFailure(error, { stage: "sendOrderConfirmedEmail", orderId: params.orderId });
     return false;
   }
 }

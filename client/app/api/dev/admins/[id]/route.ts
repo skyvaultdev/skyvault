@@ -3,6 +3,7 @@
 import { getDB } from "@/lib/database/db";
 import { fail, ok } from "@/lib/api/response";
 import { requireDev } from "@/lib/devAuth/guard";
+import { readJsonBody } from "@/lib/api/readJsonBody";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -19,7 +20,9 @@ export async function PATCH(req: Request, { params }: Params) {
     const adminId = Number(id);
     if (!adminId) return fail("INVALID_ID", 400);
 
-    const { blocked } = await req.json();
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) return bodyResult.response;
+    const { blocked } = bodyResult.body;
 
     const db = getDB();
     const result = await db.query(
